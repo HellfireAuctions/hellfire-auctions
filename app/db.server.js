@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { dataChanged } from "./live-cache.server.js";
 
 // The production database is Neon: NEON_DATABASE_URL must be set on the server. DATABASE_URL is only a fallback for local
 // development (the old Render database was retired in October 2026; see DATABASE.md).
@@ -11,8 +12,53 @@ export function withPool(url, limit = 15) {
 }
 const datasourceUrl = withPool(useNeon ? process.env.NEON_DATABASE_URL : process.env.DATABASE_URL);
 
+// Every write tells live-cache.server.js that data changed, so answers kept in memory for shoppers are refreshed on the
+// next request and never shown out of date. Session writes (admin logins) are ignored: shoppers never see them.
+const WRITE_OPERATIONS = new Set(["create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany"]);
+
+export function withChangeTracking(client) {
+  return client.$extends({
+    name: "hellfire-change-tracking",
+    query: {
+      $allModels: {
+        async $allOperations({ model, operation, args, query }) {
+          const result = await query(args);
+          if (model !== "Session" && WRITE_OPERATIONS.has(operation)) dataChanged(model);
+          return result;
+        },
+      },
+      async $executeRaw({ args, query }) {
+        const result = await query(args);
+        dataChanged(null);
+        return result;
+      },
+      async $executeRawUnsafe({ args, query }) {
+        const result = await query(args);
+        dataChanged(null);
+        return result;
+      },
+    },
+  });
+}
+
+// Writes inside a transaction only become visible when it commits, so memory is refreshed again the moment any
+// transaction finishes (a bid is a transaction: the bidder's own refresh must show their new bid).
+export function withCommitTracking(client) {
+  return new Proxy(client, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop);
+      if (prop !== "$transaction" || typeof value !== "function") return value;
+      return (...args) =>
+        Promise.resolve(value.apply(target, args)).then((result) => {
+          dataChanged(null);
+          return result;
+        });
+    },
+  });
+}
+
 function create() {
-  return new PrismaClient({ datasourceUrl });
+  return withCommitTracking(withChangeTracking(new PrismaClient({ datasourceUrl })));
 }
 
 if (process.env.NODE_ENV !== "production") {

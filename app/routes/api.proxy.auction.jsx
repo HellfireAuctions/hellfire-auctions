@@ -1,6 +1,7 @@
 import { proxyAuth } from "../proxy-auth.server";
 import prisma from "../db.server";
 import { memo, memoDelete } from "../memo.server";
+import { cached } from "../live-cache.server";
 import { shopCurrency } from "../currency.server";
 import { notifyOutbid } from "../notifications.server";
 import { getShopPlan } from "../plans.server";
@@ -16,11 +17,10 @@ import {
   resolveProxyBids,
 } from "../bidding.server";
 
-// Shared 1-second cache: 100 viewers refreshing every 2s cost about the same as one.
-const CACHE_MS = 1000;
+// Kept in memory until anything in the database changes (a bid, an edit, the auction ending: see live-cache.server.js),
+// so viewers refreshing the panel never wake the database between bids, however many there are.
 async function getAuctionCached(shop, productId) {
-  // Everyone asking at the same moment shares one fetch (see memo.server.js).
-  return memo("auction:" + shop + "|" + productId, CACHE_MS, async () => {
+  return cached("auction:" + shop + "|" + productId, async () => {
     const auction = await prisma.auction.findFirst({
       where: { shop, productId },
       orderBy: { createdAt: "desc" },
@@ -43,9 +43,20 @@ async function getAuctionCached(shop, productId) {
   });
 }
 
-// The store's plan changes rarely, so refreshes read it from memory (a few seconds old at worst).
+// The store's plan changes rarely; it is kept in memory until the data changes.
 async function planCached(shop) {
-  return memo("plan:" + shop, 15_000, () => getShopPlan(shop));
+  return cached("plan:" + shop, () => getShopPlan(shop));
+}
+
+// This shopper's own maximum bid and whether they watch the auction, kept until the data changes.
+async function myPanelState(auctionId, customerId) {
+  return cached("panel-me:" + auctionId + "|" + customerId, async () => {
+    const [myBid, watch] = await Promise.all([
+      prisma.bid.findFirst({ where: { auctionId, bidderId: customerId }, select: { maxBid: true } }),
+      prisma.watch.findUnique({ where: { auctionId_customerId: { auctionId, customerId } } }),
+    ]);
+    return { myBid, watching: Boolean(watch) };
+  });
 }
 
 // Bid spam protection: one bid per customer per second.
@@ -88,13 +99,8 @@ export const loader = async ({ request }) => {
 
   const publicBids = auction?.bids || [];
   const loggedInCustomerId = url.searchParams.get("logged_in_customer_id") || null;
-  const myBid =
-    loggedInCustomerId && auction
-      ? await prisma.bid.findFirst({
-          where: { auctionId: auction.id, bidderId: loggedInCustomerId },
-          select: { maxBid: true },
-        })
-      : null;
+  const mine = loggedInCustomerId && auction ? await myPanelState(auction.id, loggedInCustomerId) : null;
+  const myBid = mine?.myBid || null;
   const highestBid = publicBids[0] || null;
   let myStatus = null;
   if (auction && myBid && loggedInCustomerId) {
@@ -107,10 +113,7 @@ export const loader = async ({ request }) => {
 
 
   const watchPlan = shop ? await planCached(shop) : null;
-  const watching =
-    auction && loggedInCustomerId
-      ? Boolean(await prisma.watch.findUnique({ where: { auctionId_customerId: { auctionId: auction.id, customerId: loggedInCustomerId } } }))
-      : false;
+  const watching = Boolean(mine?.watching);
 
   const watcherCount = auction?.watchers ?? 0;
   const offer = auction

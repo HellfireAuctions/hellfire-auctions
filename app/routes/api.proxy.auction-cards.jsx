@@ -2,16 +2,21 @@ import { storeIsGone } from "../auction-worker.server";
 import { unauthenticated } from "../shopify.server";
 import { proxyAuth } from "../proxy-auth.server";
 import prisma from "../db.server";
-import { memo } from "../memo.server";
+import { cached } from "../live-cache.server";
 import { getShopPlan, HOT_BID_THRESHOLD } from "../plans.server";
 import { shopCurrency } from "../currency.server";
-import { olderEndedEntry, orderForCards, OLDER_ENDED_DAYS, OLDER_ENDED_MAX } from "../cards-older";
+import { olderEndedEntry, orderForCards, OLDER_ENDED_DAYS } from "../cards-older";
+import { splitForCards, DAY_MS, ENDED_WINDOW_MS } from "../cards-split";
 
 // Read-only data for the product-card badges: one request per page returns every
 // auction the storefront might show, keyed by product handle (themes link cards by handle).
-const HANDLE_CACHE_MS = 5 * 60_000;
-const ENDED_WINDOW_MS = 3 * 24 * 60 * 60_000; // keep showing "Auction ended" for 3 days
+//
+// Every storefront page asks this every 10 seconds, so it must not touch the database between changes:
+// everything below is read once and kept in memory until a write happens (see live-cache.server.js).
+const HANDLE_CACHE_MS = 60 * 60_000; // product handles almost never change; new products are looked up straight away
 const handleCache = new Map(); // shop -> { at, map: Map(productGid -> handle) }
+
+const CARD_SELECT = { id: true, productId: true, startingBid: true, currentBid: true, reservePrice: true, isTest: true, bidCount: true, startsAt: true, endsAt: true, createdAt: true };
 
 function auctionState(auction, now) {
   if (now < auction.startsAt) return "UPCOMING";
@@ -19,34 +24,87 @@ function auctionState(auction, now) {
   return "LIVE";
 }
 
+// Every auction a card could show: running, upcoming, and ended within OLDER_ENDED_DAYS. Running and upcoming ones
+// (latest end dates) come first, so they are never cut off.
+function cardAuctions(shop) {
+  return cached("cards-all:" + shop, () =>
+    prisma.auction.findMany({
+      where: { shop, endsAt: { gt: new Date(Date.now() - OLDER_ENDED_DAYS * DAY_MS) } },
+      select: CARD_SELECT,
+      orderBy: { endsAt: "desc" },
+      take: 5000,
+    }),
+  );
+}
+
+// Watchers, bidders and who leads each card's auction, read once for every running or recently ended auction.
+// bidsByAuction: auctionId -> bidder ids, best bid first (same order the bidding uses: highest maximum, then earliest).
+function cardSocial(shop, all) {
+  return cached("cards-social:" + shop, async () => {
+    const since = Date.now() - ENDED_WINDOW_MS;
+    const ids = all.filter((a) => a.endsAt.getTime() > since).map((a) => a.id);
+    const watchers = new Map();
+    const bidders = new Map();
+    const bidsByAuction = new Map();
+    if (!ids.length) return { watchers, bidders, bidsByAuction };
+    const [watchRows, bidRows] = await Promise.all([
+      prisma.watch.groupBy({ by: ["auctionId"], where: { auctionId: { in: ids } }, _count: { _all: true } }),
+      prisma.bid.findMany({
+        where: { auctionId: { in: ids } },
+        orderBy: [{ maxBid: "desc" }, { createdAt: "asc" }],
+        select: { auctionId: true, bidderId: true },
+      }),
+    ]);
+    for (const r of watchRows) watchers.set(r.auctionId, r._count._all);
+    for (const b of bidRows) {
+      if (!bidsByAuction.has(b.auctionId)) bidsByAuction.set(b.auctionId, []);
+      bidsByAuction.get(b.auctionId).push(b.bidderId);
+    }
+    for (const [id, list] of bidsByAuction) bidders.set(id, list.length);
+    return { watchers, bidders, bidsByAuction };
+  });
+}
+
+// product id -> handle. Looking handles up reads the store's login from the database, so every answer is remembered,
+// including "this product no longer exists" (otherwise an auction whose product was deleted would cause a lookup on
+// every page view) and a failed lookup (retried after a minute, not on every request).
+const HANDLE_RETRY_MS = 60_000;
 async function handlesFor(shop, productIds) {
-  const cached = handleCache.get(shop);
-  const fresh = cached && Date.now() - cached.at < HANDLE_CACHE_MS;
-  const map = fresh ? cached.map : new Map();
+  const hit = handleCache.get(shop);
+  const fresh = hit && Date.now() - hit.at < HANDLE_CACHE_MS;
+  const map = fresh ? hit.map : new Map();
+  const at = fresh ? hit.at : Date.now();
   const missing = [...new Set(productIds)].filter((id) => !map.has(id));
 
-  if (missing.length) {
-    const { admin } = await unauthenticated.admin(shop);
-    for (let i = 0; i < missing.length; i += 100) {
-      const response = await admin.graphql(
-        `#graphql
-          query AuctionCardHandles($ids: [ID!]!) {
-            nodes(ids: $ids) {
-              ... on Product { id handle }
+  if (missing.length && !(hit?.failedAt && Date.now() - hit.failedAt < HANDLE_RETRY_MS)) {
+    try {
+      const { admin } = await unauthenticated.admin(shop);
+      for (let i = 0; i < missing.length; i += 100) {
+        const response = await admin.graphql(
+          `#graphql
+            query AuctionCardHandles($ids: [ID!]!) {
+              nodes(ids: $ids) {
+                ... on Product { id handle }
+              }
             }
-          }
-        `,
-        { variables: { ids: missing.slice(i, i + 100) } },
-      );
-      const json = await response.json();
-      for (const node of json?.data?.nodes || []) {
-        if (node?.id && node?.handle) map.set(node.id, node.handle);
+          `,
+          { variables: { ids: missing.slice(i, i + 100) } },
+        );
+        const json = await response.json();
+        if (json?.errors) throw new Error("handle lookup returned errors: " + JSON.stringify(json.errors).slice(0, 200));
+        for (const node of json?.data?.nodes || []) {
+          if (node?.id && node?.handle) map.set(node.id, node.handle);
+        }
       }
+      for (const id of missing) if (!map.has(id)) map.set(id, null); // gone from the store: don't ask again
+    } catch (error) {
+      handleCache.set(shop, { at, map, failedAt: Date.now() });
+      throw error;
     }
   }
 
-  handleCache.set(shop, { at: fresh ? cached.at : Date.now(), map });
-  return map;
+  handleCache.set(shop, { at, map, failedAt: hit?.failedAt && Date.now() - hit.failedAt < HANDLE_RETRY_MS ? hit.failedAt : 0 });
+  return new Map([...map].filter(([, handle]) => handle));
 }
 
 export const loader = async ({ request }) => {
@@ -59,23 +117,10 @@ export const loader = async ({ request }) => {
   }
 
   const now = new Date();
-  // The list of auctions is the same for every shopper, so concurrent requests share one fetch for 2 seconds.
-  // Running and upcoming auctions are always included (up to 250, newest first); recently ended ones come from their own
-  // query (newest 100). Neither can crowd the other out. See orderForCards for how they are combined.
-  const CARD_SELECT = { id: true, productId: true, startingBid: true, currentBid: true, reservePrice: true, isTest: true, bidCount: true, startsAt: true, endsAt: true };
-  const [active, endedRecent] = await memo("cards:" + shop, 2000, () => Promise.all([
-    prisma.auction.findMany({ where: { shop, endsAt: { gt: now } }, select: CARD_SELECT, orderBy: { createdAt: "desc" }, take: 250 }),
-    prisma.auction.findMany({ where: { shop, endsAt: { gt: new Date(now.getTime() - ENDED_WINDOW_MS), lte: now } }, select: CARD_SELECT, orderBy: { endsAt: "desc" }, take: 100 }),
-  ]));
+  // Which group each auction is in depends on the time, so the split is worked out here on every request, from memory.
+  const all = await cardAuctions(shop);
+  const { active, endedRecent, older } = splitForCards(all, now);
   const auctions = orderForCards(active, endedRecent);
-
-  // Auctions that ended more than 3 days ago keep their card hidden too (only "this one has ended" is sent for them).
-  const older = await memo("cards-old:" + shop, 60_000, () => prisma.auction.findMany({
-    where: { shop, endsAt: { gt: new Date(now.getTime() - OLDER_ENDED_DAYS * 24 * 60 * 60_000), lte: new Date(now.getTime() - ENDED_WINDOW_MS) } },
-    select: { productId: true, startsAt: true, endsAt: true },
-    orderBy: { endsAt: "desc" },
-    take: OLDER_ENDED_MAX,
-  }));
 
   let handles = new Map();
   try {
@@ -84,16 +129,13 @@ export const loader = async ({ request }) => {
     if (!storeIsGone(error)) console.error("[auction-cards] handle lookup failed:", error?.message || error);
   }
 
-  const plan = await memo("plan:" + shop, 15_000, () => getShopPlan(shop));
+  const plan = await cached("plan:" + shop, () => getShopPlan(shop));
 
   // Social proof: how many people are watching / bidding (counts only, never who).
-  const watcherCounts = new Map();
-  const bidderCounts = new Map();
+  let social = { watchers: new Map(), bidders: new Map(), bidsByAuction: new Map() };
   if (auctions.length) {
     try {
-      const ids = auctions.map((a) => a.id);
-      for (const r of await memo("cards-watch:" + shop, 2000, () => prisma.watch.groupBy({ by: ["auctionId"], where: { auctionId: { in: ids } }, _count: { _all: true } }))) watcherCounts.set(r.auctionId, r._count._all);
-      for (const r of await memo("cards-bidders:" + shop, 2000, () => prisma.bid.groupBy({ by: ["auctionId"], where: { auctionId: { in: ids } }, _count: { _all: true } }))) bidderCounts.set(r.auctionId, r._count._all);
+      social = await cardSocial(shop, all);
     } catch (error) {
       console.error("[auction-cards] social counts failed:", error?.message || error);
     }
@@ -101,19 +143,12 @@ export const loader = async ({ request }) => {
 
   const customerId = url.searchParams.get("logged_in_customer_id");
   const myStatus = new Map();
-  if (customerId && auctions.length) {
-    const bids = await prisma.bid.findMany({
-      where: { auctionId: { in: auctions.map((a) => a.id) } },
-      orderBy: [{ maxBid: "desc" }, { createdAt: "asc" }],
-      select: { auctionId: true, bidderId: true },
-    });
-    const leader = new Map();
-    const mine = new Set();
-    for (const b of bids) {
-      if (!leader.has(b.auctionId)) leader.set(b.auctionId, b.bidderId);
-      if (b.bidderId === customerId) mine.add(b.auctionId);
+  if (customerId) {
+    for (const a of auctions) {
+      const list = social.bidsByAuction.get(a.id);
+      if (!list || !list.includes(customerId)) continue;
+      myStatus.set(a.id, list[0] === customerId ? "WINNING" : "OUTBID");
     }
-    for (const id of mine) myStatus.set(id, leader.get(id) === customerId ? "WINNING" : "OUTBID");
   }
 
   const payload = auctions
@@ -129,8 +164,8 @@ export const loader = async ({ request }) => {
       hot: plan.hotBadge && a.bidCount >= HOT_BID_THRESHOLD,
       myStatus: myStatus.get(a.id) || null,
       hasReserve: a.reservePrice != null,
-      watchers: watcherCounts.get(a.id) || 0,
-      bidders: bidderCounts.get(a.id) || 0,
+      watchers: social.watchers.get(a.id) || 0,
+      bidders: social.bidders.get(a.id) || 0,
       isTest: Boolean(a.isTest),
       reserveMet: a.reservePrice == null ? null : Number(a.currentBid) >= Number(a.reservePrice),
     }));

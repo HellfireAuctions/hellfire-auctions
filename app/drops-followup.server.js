@@ -4,6 +4,7 @@ import { releaseStream } from "./stream-control.server.js";
 import { applyStrikeLimit } from "./settings.server.js";
 import { SELFTEST_SHOP } from "./self-test.server.js";
 import { needsInvoice, followUpAction, checkDue, reminderText, isIdle, FINAL_HOURS, FOLLOW_UP_DAYS } from "./drops-followup.js";
+import { onDataChanged } from "./live-cache.server.js";
 
 // Live Drops: the background work. Every minute right after claims or a show ending (every thirty minutes otherwise):
 //   0. a live show with no activity for an hour ends by itself;
@@ -158,14 +159,24 @@ export async function followUpPass({ db = prisma, now = Date.now(), getAdmin = d
   return out;
 }
 
-// ---- the timer: every minute while claims are fresh, every thirty minutes otherwise (so a quiet store lets the database sleep) ----
-// A quiet store checks only twice an hour. Neon puts the database to sleep after 5 quiet minutes, so a check every 10 minutes
-// would keep it awake about half the month and use up the free plan's compute allowance for nothing.
-export const QUIET_PASS_MS = 30 * 60_000;
+// ---- the timer: every minute while a show is live or claims are fresh, every three hours otherwise (so a quiet store lets
+// the database sleep). Neon puts the database to sleep after 5 quiet minutes and bills every minute it is awake.
+// Every 3 hours when nothing is happening: payment reminders days after a show can wait a little, and any Live Drops
+// activity (a show starting, an item opening, a claim, an invoice) switches to the fast timer straight away (below).
+export const QUIET_PASS_MS = 180 * 60_000;
 let hotUntil = 0;
 let lastRun = 0;
 let running = false;
 export const noteDropActivity = (now = Date.now()) => { hotUntil = now + 40 * 60_000; };
+
+// Any write to a Live Drops table counts as activity, wherever in the app it happens.
+const DROP_MODELS = new Set(["LiveSale", "ActionSale", "ActionDrop", "ActionClaim", "ActionBuyer"]);
+if (!globalThis.__HF_DROPS_LISTENS__) {
+  globalThis.__HF_DROPS_LISTENS__ = true;
+  onDataChanged((model) => {
+    if (DROP_MODELS.has(model)) noteDropActivity();
+  });
+}
 
 export async function dropsTick({ now = Date.now(), force = false } = {}) {
   if (running) return;
@@ -174,6 +185,8 @@ export async function dropsTick({ now = Date.now(), force = false } = {}) {
   lastRun = now;
   try {
     if (await endIdleShows({ now })) noteDropActivity(now); // the 30-minute invoice countdown needs the faster timer
+    // While a show is live, stay on the fast timer so a forgotten show is still ended about an hour after it goes quiet.
+    else if (await prisma.actionSale.count({ where: { status: "LIVE" } })) noteDropActivity(now);
     await autoInvoicePass({ now });
     await followUpPass({ now });
   } catch (error) {

@@ -11,6 +11,7 @@ import { orphanSweepIfDue, orphanSweepAfterBoot } from "./orphan-sweep.server.js
 import { startDropsFollowUp } from "./drops-followup.server.js";
 import { eraseOldLiveDrops } from "./live-drops-erasure.server.js";
 import { memoDelete } from "./memo.server.js";
+import { onDataChanged } from "./live-cache.server.js";
 
 const ENDING_SOON_WINDOW_MS = 60 * 60_000;
 const RETRY_AFTER_MS = 2 * 60_000; // wait before retrying a failed settlement
@@ -1409,8 +1410,15 @@ async function tick() {
 }
 
 const MIN_SLEEP_MS = 5_000;
-const MAX_SLEEP_MS = 30 * 60_000; // safety net: never sleep longer than 30 minutes
+// Safety net only. The worker sleeps until the next thing that is actually due (a start, an end, a reminder, a retry), and
+// any change to an auction (created, edited, relisted, extended by a late bid) reschedules it straight away (see
+// rescheduleSoon below). So with no auctions coming up it can sleep for hours and the database sleeps with it.
+const MAX_SLEEP_MS = 6 * 60 * 60_000;
+// Sold items waiting for payment are checked for payment this often (they are also checked whenever the merchant opens
+// the app or the buyer opens My Auctions). This used to be every 10 minutes for 5 days after every sale.
+const AWAITING_PAYMENT_CHECK_MS = 60 * 60_000;
 let workerTimer = null;
+let workerDueAt = 0;
 
 // Works out when the next start, end, 1-hour reminder or retry is due.
 async function nextDelayMs() {
@@ -1429,7 +1437,7 @@ async function nextDelayMs() {
     WHERE a."status" = 'ENDED' AND a."winnerId" IS NOT NULL
       AND a."winnerNotifiedAt" >= now() - interval '5 days'
       AND NOT EXISTS (SELECT 1 FROM "AuctionNotification" n WHERE n."auctionId" = a."id" AND n."type" = 'ARCHIVED')`;
-  if (Number(waiting?.[0]?.n || 0) > 0) waits.push(10 * 60_000);
+  if (Number(waiting?.[0]?.n || 0) > 0) waits.push(AWAITING_PAYMENT_CHECK_MS);
   const relistPending = await prisma.$queryRaw`
     SELECT COUNT(*)::int AS n FROM "Auction" a
     WHERE a."status" = 'ENDED' AND a."winnerId" IS NULL AND a."isTest" = false
@@ -1447,8 +1455,33 @@ async function nextDelayMs() {
 
 function schedule(ms) {
   clearTimeout(workerTimer);
+  workerDueAt = Date.now() + ms;
   workerTimer = setTimeout(runScheduledTick, ms);
   globalThis.__HELLFIRE_AUCTION_WORKER__ = workerTimer;
+}
+
+// An auction was created or changed somewhere in the app: work out the next due moment again (a few seconds later, once
+// the change is saved and any burst of changes is over), and move the next run earlier if needed. Never later.
+let rescheduleTimer = null;
+function rescheduleSoon() {
+  if (rescheduleTimer) return;
+  rescheduleTimer = setTimeout(async () => {
+    rescheduleTimer = null;
+    try {
+      const ms = await nextDelayMs();
+      if (!workerDueAt || Date.now() + ms < workerDueAt) schedule(ms);
+    } catch (error) {
+      console.error("[hellfire-auctions] could not reschedule the worker:", error?.message || error);
+      schedule(60_000);
+    }
+  }, 5_000);
+  rescheduleTimer.unref?.();
+}
+if (!globalThis.__HF_WORKER_LISTENS__) {
+  globalThis.__HF_WORKER_LISTENS__ = true;
+  onDataChanged((model) => {
+    if (model === "Auction") rescheduleSoon();
+  });
 }
 
 async function runScheduledTick() {

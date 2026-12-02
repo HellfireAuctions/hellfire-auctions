@@ -4,6 +4,7 @@ import prisma from "../db.server";
 import { shopCurrency } from "../currency.server";
 import { pathsFromNodes } from "../live-paths";
 import { getShopSettings } from "../settings.server";
+import { cached } from "../live-cache.server";
 
 // Public (signed app-proxy) list of the store's running auctions, soonest-ending first.
 // Only auctions whose product is published on the Online Store are returned.
@@ -53,13 +54,25 @@ export const loader = async ({ request }) => {
   if (hit && Date.now() - hit.at < CACHE_MS) return Response.json(hit.body);
 
   const now = new Date();
-  const rows = await prisma.auction.findMany({
-    where: { shop, startsAt: { lte: now }, endsAt: { gt: now }, status: { not: "CANCELLED" } },
-    orderBy: { endsAt: "asc" },
-    take: limit + 12, // a few spare, in case some products aren't published
-    select: { id: true, productId: true, title: true, imageUrl: true, currentBid: true, startingBid: true, bidCount: true, endsAt: true, isTest: true },
+  // Every auction that hasn't ended yet is read once and kept in memory until the data changes (see live-cache.server.js);
+  // which ones are running right now is worked out here from the clock, so the bubble's refreshes never wake the database.
+  const upcomingAndRunning = await cached("live-auctions:" + shop, () =>
+    prisma.auction.findMany({
+      where: { shop, endsAt: { gt: new Date() }, status: { not: "CANCELLED" } },
+      orderBy: { endsAt: "asc" },
+      take: 500,
+      select: { id: true, productId: true, title: true, imageUrl: true, currentBid: true, startingBid: true, bidCount: true, startsAt: true, endsAt: true, isTest: true },
+    }),
+  );
+  const rows = upcomingAndRunning
+    .filter((r) => r.startsAt <= now && r.endsAt > now)
+    .slice(0, limit + 12); // a few spare, in case some products aren't published
+  // Which products are published lives in Shopify, not our database; it is re-checked at most every 10 minutes.
+  const ids = rows.map((r) => r.productId);
+  const paths = await cached("live-paths:" + shop + "|" + [...ids].sort().join(","), () => productPaths(shop, ids), {
+    // An empty answer for real auctions usually means Shopify could not be reached: try again after a minute.
+    maxAgeMs: (found) => (ids.length && !found.size ? 60_000 : 10 * 60_000),
   });
-  const paths = await productPaths(shop, rows.map((r) => r.productId));
   const auctions = rows
     .filter((r) => paths.has(r.productId))
     .slice(0, limit)
@@ -73,7 +86,7 @@ export const loader = async ({ request }) => {
       endsAt: r.endsAt.toISOString(),
       isTest: Boolean(r.isTest),
     }));
-  const settings = await getShopSettings(shop);
+  const settings = await cached("settings:" + shop, () => getShopSettings(shop));
   const body = { now: now.toISOString(), currency: await shopCurrency(shop), auctions, hub: { enabled: settings.showLiveBubble !== false } };
   if (cache.size > 500) cache.clear();
   cache.set(key, { at: Date.now(), body });

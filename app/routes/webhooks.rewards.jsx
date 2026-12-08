@@ -1,17 +1,39 @@
-import { authenticate } from "../shopify.server";
+import { authenticate, unauthenticated } from "../shopify.server";
 import { readWebhook, guardWebhook } from "../webhook-guard.server";
 import { onOrderPaid, onRefund } from "../rewards.server";
 
 // Rewards: Shopify tells the app when an order is paid or refunded. Only stores that turned rewards on (and granted
 // the order permission) are subscribed, and each event is counted once even if Shopify sends it twice.
+
+const PAID_WITH = `#graphql
+query PaidWith($id: ID!) {
+  order(id: $id) {
+    transactions(first: 50) { gateway formattedGateway kind status amountSet { shopMoney { amount } } }
+  }
+}`;
+
+/** How much of the order was paid with store credit (cashed-in rewards don't earn points again). */
+async function storeCreditUsed(shop, orderId) {
+  const { admin } = await unauthenticated.admin(shop);
+  const res = await admin.graphql(PAID_WITH, { variables: { id: `gid://shopify/Order/${orderId}` } });
+  const body = await res.json();
+  const txs = body?.data?.order?.transactions || [];
+  return txs
+    .filter((t) => /store.?credit/i.test(`${t.gateway} ${t.formattedGateway}`) && t.status === "SUCCESS"
+      && (t.kind === "SALE" || t.kind === "CAPTURE"))
+    .reduce((s, t) => s + Number(t.amountSet?.shopMoney?.amount || 0), 0);
+}
+
 export const action = async ({ request }) => {
   const { shop, topic, payload } = await readWebhook(request, authenticate);
   const normalized = String(topic).replaceAll("/", "_").toUpperCase();
 
   await guardWebhook(normalized, async () => {
     if (normalized === "ORDERS_PAID") {
-      const r = await onOrderPaid(shop, payload);
-      if (r?.applied) console.log("[REWARDS] order points", JSON.stringify({ shop, order: payload?.id, points: r.member?.points }));
+      // Ask Shopify how the order was paid (one quick call, no database). If that fails, Shopify retries the webhook.
+      const storeCredit = await storeCreditUsed(shop, payload.id);
+      const r = await onOrderPaid(shop, payload, { storeCredit });
+      if (r?.applied) console.log("[REWARDS] order points", JSON.stringify({ shop, order: payload?.id, points: r.member?.points, storeCredit }));
     } else if (normalized === "REFUNDS_CREATE") {
       const r = await onRefund(shop, payload);
       if (r?.applied) console.log("[REWARDS] refund taken back", JSON.stringify({ shop, order: payload?.order_id }));

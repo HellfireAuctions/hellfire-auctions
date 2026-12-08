@@ -4,16 +4,17 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { authenticate } from "../shopify.server";
 import { isNetworkError, isSessionExpired, mayReauth } from "../network-error";
+import { rewardsAllowed } from "../rewards-shopify.server";
 
 export const loader = async ({ request }) => {
-  await authenticate.admin(request);
+  const { session } = await authenticate.admin(request);
 
   // eslint-disable-next-line no-undef
-  return { apiKey: process.env.SHOPIFY_API_KEY || "" };
+  return { apiKey: process.env.SHOPIFY_API_KEY || "", showRewards: rewardsAllowed(session?.shop) };
 };
 
 export default function App() {
-  const { apiKey } = useLoaderData();
+  const { apiKey, showRewards } = useLoaderData();
 
   return (
     <AppProvider embedded apiKey={apiKey}>
@@ -23,6 +24,7 @@ export default function App() {
         <s-link href="/app/auctions">Live auctions</s-link>
         <s-link href="/app/live">Live Drops (beta)</s-link>
         <s-link href="/app/analytics">Analytics</s-link>
+        {showRewards ? <s-link href="/app/rewards">Rewards (beta)</s-link> : null}
         <s-link href="/app/settings">Settings</s-link>
         <s-link href="/app/plans">Plans &amp; upgrades</s-link>
       </s-app-nav>

@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  normalizeProgram, normalizeTiers, tierFor, pointsForOrder, pointsForRefund,
+  creditOptions, pointsValue, isoWeek, updateStreak,
+} from "../app/rewards-core.js";
+
+test("defaults: 1 point per $1, 500 points = $1", () => {
+  const p = normalizeProgram({});
+  assert.equal(p.pointsPerDollar, 1);
+  assert.equal(p.pointsPerCredit, 500);
+  assert.equal(p.enabled, false);
+  assert.equal(pointsValue(1240, p), 2.48);
+});
+
+test("bad settings are cleaned, never trusted", () => {
+  const p = normalizeProgram({ pointsPerDollar: -5, pointsPerCredit: 0, streakWeeks: 999, tiers: [{ name: "" }] });
+  assert.equal(p.pointsPerDollar, 0);
+  assert.equal(p.pointsPerCredit, 1);
+  assert.equal(p.streakWeeks, 52);
+  assert.equal(p.tiers[0].name, "Bronze");
+});
+
+test("tiers sort and the first always starts at 0", () => {
+  const t = normalizeTiers([{ name: "Gold", minPoints: 2000 }, { name: "Base", minPoints: 50 }, { name: "Mid", minPoints: 1000, multiplier: 99 }]);
+  assert.deepEqual(t.map((x) => x.name), ["Base", "Mid", "Gold"]);
+  assert.equal(t[0].minPoints, 0);
+  assert.equal(t[1].multiplier, 5);
+});
+
+test("tier and distance to next", () => {
+  const r = tierFor(1240, undefined);
+  assert.equal(r.tier.name, "Silver");
+  assert.equal(r.next.name, "Gold");
+  assert.equal(r.toNext, 760);
+  assert.equal(tierFor(5000).next, null);
+});
+
+test("order points: whole dollars times tier multiplier", () => {
+  assert.equal(pointsForOrder(85.99, {}, 0), 85);
+  assert.equal(pointsForOrder(85.99, {}, 1500), 106); // Silver 1.25x
+  assert.equal(pointsForOrder(0.99, {}, 0), 0);
+  assert.equal(pointsForOrder("junk", {}, 0), 0);
+});
+
+test("refunds take back the same share of points", () => {
+  assert.equal(pointsForRefund(50, 100, 106), 53);
+  assert.equal(pointsForRefund(500, 100, 106), 106); // never more than the order earned
+  assert.equal(pointsForRefund(10, 0, 10), 0);
+});
+
+test("credit options show what is affordable", () => {
+  const o = creditOptions(1240, {});
+  assert.deepEqual(o.slice(0, 3).map((x) => [x.dollars, x.affordable, x.short]), [[1, true, 0], [2, true, 0], [5, false, 1260]]);
+});
+
+test("ISO weeks", () => {
+  assert.equal(isoWeek(new Date("2026-12-07T12:00:00Z")), "2026-W50");
+  assert.equal(isoWeek(new Date("2026-01-01T12:00:00Z")), "2026-W01");
+  assert.equal(isoWeek(new Date("2027-01-01T12:00:00Z")), "2026-W53");
+});
+
+test("bid streak: once per week, resets on a missed week, pays at the goal", () => {
+  const goal = 4;
+  let s = { lastBidWeek: null, streakWeeks: 0 };
+  const day = (d) => new Date(`2026-${d}T15:00:00Z`);
+  s = updateStreak(s, day("11-16"), goal); assert.equal(s.streakWeeks, 1);
+  s = updateStreak(s, day("11-18"), goal); assert.equal(s.streakWeeks, 1); // same week
+  s = updateStreak(s, day("11-23"), goal); assert.equal(s.streakWeeks, 2);
+  s = updateStreak(s, day("11-30"), goal); assert.equal(s.streakWeeks, 3);
+  s = updateStreak(s, day("12-07"), goal); assert.equal(s.earned, true); assert.equal(s.streakWeeks, 0);
+  s = updateStreak(s, day("12-21"), goal); assert.equal(s.streakWeeks, 1); // skipped a week: start over
+  // across a year boundary (2026 has 53 weeks)
+  let y = { lastBidWeek: "2026-W53", streakWeeks: 2 };
+  y = updateStreak(y, new Date("2027-01-05T12:00:00Z"), goal); assert.equal(y.streakWeeks, 3);
+});

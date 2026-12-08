@@ -1,0 +1,297 @@
+// Rewards (loyalty points): the database side. Every change goes through the ledger, one entry per event,
+// so a webhook Shopify sends twice can never pay points twice. Off for a store until its owner turns it on.
+import prisma from "./db.server.js";
+import {
+  normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak,
+} from "./rewards-core.js";
+
+const gid = (id) => (String(id).startsWith("gid://") ? String(id) : `gid://shopify/Customer/${id}`);
+
+export async function getProgram(shop) {
+  const row = await programRow(shop);
+  return { ...normalizeProgram(row || {}), look: row?.look || null, exists: Boolean(row) };
+}
+
+export async function saveProgram(shop, input) {
+  const p = normalizeProgram(input);
+  const data = { ...p, look: input.look ?? undefined };
+  const saved = await prisma.rewardsProgram.upsert({ where: { shop }, create: { shop, ...data }, update: data });
+  forgetViews(shop);
+  return saved;
+}
+
+function isDuplicate(e) {
+  return e?.code === "P2002";
+}
+
+/**
+ * Add or remove points once for one event. Returns { applied: false } when that event was already counted.
+ * Earned points also count toward the tier; spent or taken-back points only lower the balance.
+ */
+export async function applyPoints(shop, customer, { delta, kind, refId, note, amount = null, orderId = null }) {
+  delta = Math.trunc(delta);
+  if (!delta) return { applied: false, reason: "zero" };
+  const customerId = gid(customer.id);
+  try {
+    return await prisma.$transaction(async (tx) => {
+      await tx.rewardsLedger.create({
+        data: { shop, customerId, delta, kind, refId: String(refId), note, amount, orderId: orderId ? String(orderId) : null },
+      });
+      const member = await tx.rewardsMember.upsert({
+        where: { shop_customerId: { shop, customerId } },
+        create: { shop, customerId, name: customer.name || null, email: customer.email || null },
+        update: {
+          ...(customer.name ? { name: customer.name } : {}),
+          ...(customer.email ? { email: customer.email } : {}),
+        },
+      });
+      const points = Math.max(0, member.points + delta);
+      const lifetime = member.lifetimePoints + (delta > 0 && kind !== "adjust" ? delta : 0) + (kind === "refund" ? delta : 0);
+      const program = await tx.rewardsProgram.findUnique({ where: { shop } });
+      const { tier } = tierFor(Math.max(0, lifetime), program?.tiers);
+      const updated = await tx.rewardsMember.update({
+        where: { id: member.id },
+        data: { points, lifetimePoints: Math.max(0, lifetime), tier: tier.name, lastActivityAt: new Date() },
+      });
+      return { applied: true, member: updated };
+    }, { hfQuiet: true }).then((r) => {
+      forgetViews(shop, customerId);
+      return r;
+    });
+  } catch (e) {
+    if (isDuplicate(e)) return { applied: false, reason: "already counted" };
+    throw e;
+  }
+}
+
+// Every bid asks "does this store have rewards on?": remembered so stores without rewards cost nothing.
+const programCache = new Map();
+async function programRow(shop) {
+  const hit = programCache.get(shop);
+  if (hit && Date.now() - hit.at < VIEW_TTL) return hit.row;
+  const row = await prisma.rewardsProgram.findUnique({ where: { shop } });
+  if (programCache.size > 5000) programCache.clear();
+  programCache.set(shop, { at: Date.now(), row });
+  return row;
+}
+
+async function activeProgram(shop) {
+  const row = await programRow(shop);
+  return row?.enabled ? normalizeProgram(row) : null;
+}
+
+function customerFromOrder(order) {
+  const c = order?.customer;
+  if (!c?.id) return null;
+  const name = [c.first_name, c.last_name].filter(Boolean).join(" ").trim();
+  return { id: c.id, name: name || null, email: c.email || order.email || null };
+}
+
+/**
+ * Points of members with no activity for the store's expiry period are taken back (0 months = never).
+ * Runs at most once a day per store, piggybacking on order notifications, so no timer wakes the database.
+ */
+const lastExpiry = new Map();
+export async function expireInactive(shop, program, now = new Date(), force = false) {
+  if (!program?.expiryMonths) return 0;
+  const today = now.toISOString().slice(0, 10);
+  if (!force && lastExpiry.get(shop) === today) return 0;
+  lastExpiry.set(shop, today);
+  const cutoff = new Date(now);
+  cutoff.setMonth(cutoff.getMonth() - program.expiryMonths);
+  const stale = await prisma.rewardsMember.findMany({
+    where: { shop, points: { gt: 0 }, lastActivityAt: { lt: cutoff } }, select: { customerId: true, points: true }, take: 500,
+  });
+  for (const m of stale) {
+    await applyPoints(shop, { id: m.customerId }, {
+      delta: -m.points, kind: "expire", refId: `${m.customerId}:${today}`, note: `Expired after ${program.expiryMonths} months without activity`,
+    });
+  }
+  return stale.length;
+}
+
+/** orders/paid webhook: points for the goods (after discounts, before tax and shipping). */
+export async function onOrderPaid(shop, order) {
+  const program = await activeProgram(shop);
+  if (program) await expireInactive(shop, program).catch((e) => console.error("[REWARDS] expiry", e?.message || e));
+  const customer = customerFromOrder(order);
+  if (!program || !customer) return { applied: false, reason: program ? "guest checkout" : "rewards off" };
+  const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customer.id) } } });
+  const amount = Number(order.current_subtotal_price ?? order.subtotal_price ?? 0);
+  const delta = pointsForOrder(amount, program, member?.lifetimePoints || 0);
+  const result = await applyPoints(shop, customer, { delta, kind: "order", refId: order.id, amount, note: `Order ${order.name || order.id}` });
+  // Auction win bonus is paid when the win is PAID FOR (an unpaid win earns nothing). Every auction has its own product.
+  const productIds = [...new Set((order.line_items || []).map((li) => li.product_id).filter(Boolean).map(String))];
+  if (productIds.length && program.winBonus) {
+    const won = await prisma.auction.findMany({
+      where: { shop, productId: { in: productIds.flatMap((id) => [id, `gid://shopify/Product/${id}`]) } },
+      select: { id: true, title: true, winnerId: true },
+    });
+    const tail = (v) => String(v || "").split("/").pop();
+    for (const a of won) {
+      if (tail(a.winnerId) !== tail(customer.id)) continue;
+      await applyPoints(shop, customer, { delta: program.winBonus, kind: "win", refId: a.id, note: `Won ${a.title || "an auction"}` });
+    }
+  }
+  return result;
+}
+
+/** refunds/create webhook: take back the share of points the refunded money earned. */
+export async function onRefund(shop, refund) {
+  const orderId = refund?.order_id;
+  if (!orderId) return { applied: false, reason: "no order" };
+  const earned = await prisma.rewardsLedger.findUnique({ where: { shop_kind_refId: { shop, kind: "order", refId: String(orderId) } } });
+  if (!earned) return { applied: false, reason: "order earned no points" };
+  const refunded = (refund.refund_line_items || []).reduce((s, li) => s + Number(li.subtotal || 0), 0);
+  const before = await prisma.rewardsLedger.aggregate({
+    where: { shop, kind: "refund", orderId: String(orderId) }, _sum: { delta: true },
+  });
+  const left = earned.delta + (before._sum.delta || 0); // points from this order not yet taken back
+  const back = Math.min(left, pointsForRefund(refunded, earned.amount || refunded, earned.delta));
+  return applyPoints(shop, { id: earned.customerId }, {
+    delta: -back, kind: "refund", refId: refund.id, orderId, amount: refunded, note: `Refund on order ${orderId}`,
+  });
+}
+
+/** An auction was won (called by the auction app itself). */
+export async function onAuctionWin(shop, customer, auctionId) {
+  const program = await activeProgram(shop);
+  if (!program || !customer?.id || !program.winBonus) return { applied: false };
+  return applyPoints(shop, customer, { delta: program.winBonus, kind: "win", refId: auctionId, note: "Auction win" });
+}
+
+/** A bid was placed: keep the weekly streak and pay the bonus when it reaches the goal. */
+export async function onBid(shop, customer, now = new Date()) {
+  const program = await activeProgram(shop);
+  if (!program || !customer?.id) return { applied: false };
+  const customerId = gid(customer.id);
+  const member = await prisma.rewardsMember.upsert({
+    where: { shop_customerId: { shop, customerId } },
+    create: { shop, customerId, name: customer.name || null, email: customer.email || null },
+    update: {},
+  });
+  const s = updateStreak(member, now, program.streakWeeks);
+  if (s.lastBidWeek === member.lastBidWeek && s.streakWeeks === member.streakWeeks) return { applied: false };
+  await prisma.rewardsMember.update({ where: { id: member.id }, data: { lastBidWeek: s.lastBidWeek, streakWeeks: s.streakWeeks } });
+  forgetViews(shop, customerId);
+  if (!s.earned || !program.streakBonus) return { applied: false, streak: s.streakWeeks };
+  return applyPoints(shop, customer, { delta: program.streakBonus, kind: "streak", refId: `${customerId}:${s.lastBidWeek}`, note: `${program.streakWeeks}-week bid streak` });
+}
+
+// The rewards button can show on every page of a store, so answers are kept in memory (one server) and only
+// re-read when points or settings actually change. Shoppers browsing must not keep the database awake.
+const viewCache = new Map(); // key -> { at, value }
+const VIEW_TTL = 10 * 60_000;
+export function forgetViews(shop, customerId) {
+  if (!customerId) programCache.delete(shop);
+  const pre = shop + "|";
+  for (const k of viewCache.keys()) {
+    if (customerId ? k === pre + gid(customerId) : k.startsWith(pre)) viewCache.delete(k);
+  }
+}
+
+/** What the customer's Rewards panel shows (remembered until it changes). */
+export async function memberView(shop, customerId) {
+  const key = `${shop}|${customerId ? gid(customerId) : "-"}`;
+  const hit = viewCache.get(key);
+  if (hit && Date.now() - hit.at < VIEW_TTL) return hit.value;
+  const value = await readMemberView(shop, customerId);
+  if (viewCache.size > 5000) viewCache.clear();
+  viewCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+async function readMemberView(shop, customerId) {
+  const program = await getProgram(shop);
+  if (!program.enabled) return { enabled: false };
+  const member = customerId
+    ? await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customerId) } } })
+    : null;
+  const points = member?.points || 0;
+  const t = tierFor(member?.lifetimePoints || 0, program.tiers);
+  const history = member
+    ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: member.customerId }, orderBy: { createdAt: "desc" }, take: 10 })
+    : [];
+  return {
+    enabled: true,
+    signedIn: Boolean(customerId),
+    points,
+    value: pointsValue(points, program),
+    tier: t.tier, next: t.next, toNext: t.toNext,
+    streak: { weeks: member?.streakWeeks || 0, goal: program.streakWeeks, bonus: program.streakBonus },
+    earn: {
+      perDollar: program.pointsPerDollar, win: program.winBonus, streak: program.streakBonus,
+      referral: program.referralBonus, review: program.reviewBonus,
+    },
+    tiers: program.tiers,
+    options: creditOptions(points, program),
+    pointsPerCredit: program.pointsPerCredit,
+    look: program.look,
+    history: history.map((h) => ({ delta: h.delta, kind: h.kind, note: h.note, at: h.createdAt })),
+  };
+}
+
+const CREDIT = `#graphql
+mutation Credit($id: ID!, $input: StoreCreditAccountCreditInput!) {
+  storeCreditAccountCredit(id: $id, creditInput: $input) {
+    storeCreditAccountTransaction { amount { amount currencyCode } }
+    userErrors { field message }
+  }
+}`;
+
+/**
+ * Turn points into real Shopify store credit. Points come off first (so a double-click can't spend them twice);
+ * if Shopify refuses, they are put straight back.
+ */
+export async function redeem({ shop, customerId, dollars, currency, admin, requestId }) {
+  const program = await getProgram(shop);
+  if (!program.enabled) return { ok: false, error: "Rewards are off for this store." };
+  dollars = Math.trunc(Number(dollars));
+  if (!(dollars >= 1 && dollars <= 500)) return { ok: false, error: "Pick an amount." };
+  const cost = dollars * program.pointsPerCredit;
+  const id = gid(customerId);
+  const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: id } } });
+  if (!member || member.points < cost) return { ok: false, error: "Not enough points yet." };
+  const ref = requestId || `${id}:${Date.now()}`;
+  const took = await applyPoints(shop, { id }, { delta: -cost, kind: "redeem", refId: ref, note: `$${dollars} store credit` });
+  if (!took.applied) return { ok: false, error: "Already done." };
+  try {
+    const res = await admin.graphql(CREDIT, {
+      variables: { id, input: { creditAmount: { amount: dollars.toFixed(2), currencyCode: currency || "USD" } } },
+    });
+    const body = await res.json();
+    const errs = body?.data?.storeCreditAccountCredit?.userErrors || body?.errors || [];
+    if (errs.length) throw new Error(errs.map((e) => e.message).join("; "));
+    return { ok: true, dollars, points: took.member.points };
+  } catch (e) {
+    await applyPoints(shop, { id }, { delta: cost, kind: "adjust", refId: `undo:${ref}`, note: "Credit failed; points returned" });
+    return { ok: false, error: "Couldn't add the credit right now. Your points are safe." , detail: String(e.message || e) };
+  }
+}
+
+/** Privacy: Shopify asks the app to forget a customer (customers/redact) or a whole store (shop/redact). */
+export async function forgetCustomer(shop, customerId) {
+  const id = gid(customerId);
+  await prisma.$transaction([
+    prisma.rewardsLedger.deleteMany({ where: { shop, customerId: id } }),
+    prisma.rewardsMember.deleteMany({ where: { shop, customerId: id } }),
+  ], { hfQuiet: true });
+  forgetViews(shop, id);
+}
+
+export async function forgetShop(shop) {
+  await prisma.$transaction([
+    prisma.rewardsLedger.deleteMany({ where: { shop } }),
+    prisma.rewardsMember.deleteMany({ where: { shop } }),
+    prisma.rewardsProgram.deleteMany({ where: { shop } }),
+  ], { hfQuiet: true });
+  forgetViews(shop);
+}
+
+/** Privacy: what the app holds about one customer (customers/data_request). */
+export async function customerData(shop, customerId) {
+  const id = gid(customerId);
+  const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: id } } });
+  const ledger = member ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: id }, orderBy: { createdAt: "asc" } }) : [];
+  return { member, ledger };
+}

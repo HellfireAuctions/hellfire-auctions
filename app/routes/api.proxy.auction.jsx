@@ -4,6 +4,7 @@ import { memo, memoDelete } from "../memo.server";
 import { cached } from "../live-cache.server";
 import { shopCurrency } from "../currency.server";
 import { notifyOutbid } from "../notifications.server";
+import { onBid } from "../rewards.server";
 import { getShopPlan } from "../plans.server";
 import { getShopSettings } from "../settings.server";
 import { checkBidder } from "../bidder-rules.server";
@@ -410,6 +411,9 @@ export const action = async ({ request }) => {
       currentBid: result.currentBid,
     });
   }
+
+  // Rewards: a bid this week keeps the bidder's weekly streak going (only if the store has rewards on; never blocks the bid).
+  onBid(shop, { id: customerId }).catch((e) => console.error("[REWARDS] streak", e?.message || e));
 
   const { previousLeaderId: _hidden, ...publicResult } = result;
   return Response.json(publicResult);

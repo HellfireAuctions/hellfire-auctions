@@ -245,3 +245,61 @@ model ActionBuyer {
 
   @@id([saleId, customerId])
 }
+
+
+// ---------------- Rewards (loyalty points), Dec 2026 ----------------
+// Off for every store until the owner turns it on. Works sitewide: every paid order earns points,
+// auction wins and streaks add bonuses. 500 points = $1 store credit by default.
+
+model RewardsProgram {
+  id              String   @id @default(cuid())
+  shop            String   @unique
+  enabled         Boolean  @default(false)
+  pointsPerDollar Int      @default(1)
+  pointsPerCredit Int      @default(500) // points needed for 1 unit of store credit ($1)
+  winBonus        Int      @default(50)
+  streakBonus     Int      @default(200)
+  streakWeeks     Int      @default(4)
+  referralBonus   Int      @default(100)
+  reviewBonus     Int      @default(25)
+  expiryMonths    Int      @default(12) // 0 = never
+  tiers           Json?    // [{name, minPoints, multiplier, perk}]
+  look            Json?    // owner's overrides of the look read from the theme
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model RewardsMember {
+  id             String    @id @default(cuid())
+  shop           String
+  customerId     String    // Shopify customer GID
+  name           String?
+  email          String?
+  points         Int       @default(0) // spendable balance
+  lifetimePoints Int       @default(0) // decides the tier
+  tier           String?
+  streakWeeks    Int       @default(0)
+  lastBidWeek    String?   // ISO week of the last bid, e.g. 2026-W49
+  lastActivityAt DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([shop, customerId])
+  @@index([shop, lifetimePoints])
+}
+
+model RewardsLedger {
+  id         String   @id @default(cuid())
+  shop       String
+  customerId String
+  delta      Int      // + earned, - spent / taken back
+  kind       String   // order | refund | win | streak | referral | review | redeem | expire | adjust
+  refId      String   // order id, auction id, week... (one entry per event, even if Shopify retries)
+  amount     Float?   // money behind the event (an order's subtotal), so refunds take back the right share
+  orderId    String?  // for refunds: the order they belong to
+  note       String?
+  createdAt  DateTime @default(now())
+
+  @@unique([shop, kind, refId])
+  @@index([shop, customerId, createdAt])
+}

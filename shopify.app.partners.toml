@@ -7,6 +7,8 @@ name = "Hellfire Auctions"
 
 [access_scopes]
 scopes = "write_products,write_publications,read_inventory,write_inventory,read_locations,write_draft_orders,write_app_proxy,read_customers,write_online_store_navigation"
+# Rewards only: asked for when a store turns rewards on, never at install. Stores that don't use rewards never see them.
+optional_scopes = [ "read_orders", "write_store_credit_account_transactions" ]
 
 [webhooks]
 api_version = "2026-10"

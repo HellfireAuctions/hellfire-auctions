@@ -3,6 +3,17 @@ import db from "../db.server";
 import { emailDataRequest } from "../notifications.server";
 import { liveDropsDataFor, eraseCustomerLiveDrops, eraseShopLiveDrops } from "../live-drops-erasure.server";
 import { readWebhook, guardWebhook } from "../webhook-guard.server";
+import { customerData, forgetCustomer, forgetShop } from "../rewards.server";
+
+// Rewards: points balance, tier and history (shown in the customer's data report).
+async function rewardsDataFor(shop, customerId) {
+  const { member, ledger } = await customerData(shop, customerId);
+  if (!member) return null;
+  return {
+    points: member.points, tier: member.tier,
+    history: ledger.map((l) => ({ points: l.delta, what: l.note || l.kind, at: l.createdAt })),
+  };
+}
 
 // Shopify's three mandatory privacy webhooks (required for App Store apps):
 // customers/data_request, customers/redact, shop/redact.
@@ -29,6 +40,7 @@ export const action = async ({ request }) => {
           notices: await db.auctionNotification.count({ where: { customerId } }),
           blocked: Boolean(await db.blockedBidder.findUnique({ where: { shop_customerId: { shop, customerId } } })),
           liveDrops: await liveDropsDataFor({ shop, customerId }),
+          rewards: await rewardsDataFor(shop, customerId),
           events: events.map((e) => ({ title: e.auction?.title || "Auction", amount: e.amount, at: e.createdAt })),
         };
         await emailDataRequest({ shop, customerId, report }).catch((error) => console.error("[compliance] data request email failed:", error?.message || error));
@@ -47,6 +59,7 @@ export const action = async ({ request }) => {
         await db.notificationPref.deleteMany({ where: { customerId, shop } });
         await db.auctionNotification.deleteMany({ where: { customerId } });
         await eraseCustomerLiveDrops({ shop, customerId });
+        await forgetCustomer(shop, customerId);
         await db.auction.updateMany({
           where: { shop, winnerId: { in: [customerId, `gid://shopify/Customer/${customerId}`] } },
           data: { winnerId: null },
@@ -67,6 +80,7 @@ export const action = async ({ request }) => {
       await db.watch.deleteMany({ where: { shop } });
       await db.notificationPref.deleteMany({ where: { shop } });
       await eraseShopLiveDrops({ shop });
+      await forgetShop(shop);
       console.log(`[compliance] shop data erased for ${shop}`);
       break;
     }

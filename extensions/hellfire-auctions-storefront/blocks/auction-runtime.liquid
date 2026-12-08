@@ -156,6 +156,23 @@ html:has(#hellfire-auction-runtime[data-auction-product="true"]) product-price {
 <script src="{{ 'auction-hub.js' | asset_url }}" defer></script>
 {%- endif -%}
 
+{%- comment -%} Rewards button: shows only if the store owner turned rewards on in the app (the script asks once per visit). {%- endcomment -%}
+{%- if block.settings.show_rewards -%}
+<script type="application/json" id="hellfire-rewards-config">
+  {
+    "endpoint": "/apps/hellfire-auctions/rewards",
+    "customer": {{ customer.id | default: '' | json }},
+    "position": {{ block.settings.rewards_position | default: 'left' | json }},
+    "offset": {{ block.settings.rewards_offset | default: 20 | json }},
+    "label": {{ block.settings.rewards_label | json }},
+    "designMode": {{ request.design_mode | json }},
+    "locale": {{ request.locale.iso_code | json }},
+    "currency": {{ shop.currency | json }}
+  }
+</script>
+<script src="{{ 'rewards.js' | asset_url }}" defer></script>
+{%- endif -%}
+
 {% schema %}
 {
   "name": "Hellfire Auctions Runtime",
@@ -170,7 +187,12 @@ html:has(#hellfire-auction-runtime[data-auction-product="true"]) product-price {
     { "type": "text", "id": "hub_label", "label": "Button text", "info": "Leave empty to use \"Live Auctions\" in the shopper's own language." },
     { "type": "color", "id": "hub_color", "label": "Button color", "default": "#1a1a1a" },
     { "type": "checkbox", "id": "hub_hide_when_empty", "label": "Hide the button when no auction is running", "default": false },
-    { "type": "url", "id": "hub_collection", "label": "Where \"View all auctions\" goes", "info": "Leave empty to use your Live Auctions collection." }
+    { "type": "url", "id": "hub_collection", "label": "Where \"View all auctions\" goes", "info": "Leave empty to use your Live Auctions collection." },
+    { "type": "header", "content": "Rewards button" },
+    { "type": "checkbox", "id": "show_rewards", "label": "Show the Rewards button (beta)", "default": false, "info": "Turn on after you switch Rewards on in the Hellfire Auctions app. It matches your theme's fonts and colors by itself." },
+    { "type": "select", "id": "rewards_position", "label": "Position", "default": "left", "options": [ { "value": "left", "label": "Bottom left" }, { "value": "right", "label": "Bottom right" } ] },
+    { "type": "range", "id": "rewards_offset", "label": "Distance from the bottom edge", "min": 8, "max": 160, "step": 4, "unit": "px", "default": 20 },
+    { "type": "text", "id": "rewards_label", "label": "Button text", "info": "Leave empty to use \"Rewards\"." }
   ]
 }
 {% endschema %}

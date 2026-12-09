@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { getProgram, saveProgram } from "../rewards.server";
-import { normalizeTiers } from "../rewards-core";
+import { normalizeTiers, tierFor } from "../rewards-core";
 import { REWARDS_SCOPES, rewardsAllowed, subscribeRewards, unsubscribeRewards } from "../rewards-shopify.server";
+
+const MAX_TIERS = 8;
 
 // Rewards settings. Off until the owner turns it on. Turning it on asks Shopify (once) for the two extra permissions
 // rewards needs; nothing is asked of stores that never use rewards.
@@ -34,8 +36,10 @@ export const loader = async ({ request }) => {
   ]);
   const memberCount = await prisma.rewardsMember.count({ where: { shop } });
   const sum = (k) => Math.abs(stats.find((s) => s.kind === k)?._sum?.delta || 0);
+  // Tier names can be renamed at any time, so show each member's tier from the current tiers, not the stored name.
+  const shown = members.map((m) => ({ ...m, tier: tierFor(m.lifetimePoints, program.tiers).tier.name }));
   return {
-    program, missing: missing(granted), members, memberCount, scopes: REWARDS_SCOPES,
+    program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
     redeemedDollars: Math.floor(sum("redeem") / program.pointsPerCredit),
   };
 };
@@ -65,7 +69,8 @@ export const action = async ({ request }) => {
 
   if (intent === "save") {
     const num = (k) => form.get(k);
-    const tiers = [0, 1, 2].map((i) => ({
+    const keys = String(form.get("tierKeys") || "").split(",").filter((k) => /^\d+$/.test(k)).slice(0, MAX_TIERS);
+    const tiers = keys.map((i) => ({
       name: form.get(`tier${i}Name`), minPoints: form.get(`tier${i}Min`),
       multiplier: form.get(`tier${i}Mult`), perk: form.get(`tier${i}Perk`),
     })).filter((t) => String(t.name || "").trim());
@@ -112,7 +117,26 @@ export default function Rewards() {
     submit({ intent: "enable" }, { method: "post" });
   }
 
-  const t = program.tiers;
+  // Each tier row gets a stable key so typing in one row survives adding or removing another.
+  const [rows, setRows] = useState(() => program.tiers.map((tier, i) => ({ key: i, ...tier })));
+  const [nextKey, setNextKey] = useState(program.tiers.length);
+  // After a save, show the tiers as stored (sorted by starting points).
+  const savedTiers = JSON.stringify(program.tiers);
+  useEffect(() => {
+    const list = JSON.parse(savedTiers);
+    setRows(list.map((tier, i) => ({ key: i, ...tier })));
+    setNextKey(list.length);
+  }, [savedTiers]);
+  function addTier() {
+    if (rows.length >= MAX_TIERS) return;
+    const last = rows[rows.length - 1];
+    setRows([...rows, { key: nextKey, name: "", minPoints: (Number(last?.minPoints) || 0) + 1000, multiplier: 1, perk: "" }]);
+    setNextKey(nextKey + 1);
+  }
+  function removeTier(key) {
+    if (rows.length <= 1) return;
+    setRows(rows.filter((r) => r.key !== key));
+  }
 
   return (
     <s-page heading="Rewards (beta)">
@@ -163,17 +187,34 @@ export default function Rewards() {
           </div>
 
           <s-heading>Tiers</s-heading>
-          <s-paragraph>Name them for your store. A tier is reached by points earned over time (cashing in never lowers it).</s-paragraph>
-          {[0, 1, 2].map((i) => (
-            <div key={i} style={box}>
+          <s-paragraph>
+            Name them anything and use as many as you like (1 to {MAX_TIERS}). A tier is reached by points earned over
+            time (cashing in never lowers it). The first tier is where everyone starts.
+          </s-paragraph>
+          <input type="hidden" name="tierKeys" value={rows.map((r) => r.key).join(",")} />
+          {rows.map((r, i) => (
+            <div key={r.key} style={box}>
               <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
-                <s-text-field label={`Tier ${i + 1} name`} name={`tier${i}Name`} value={t[i]?.name || ""} />
-                <s-number-field label="Starts at points" name={`tier${i}Min`} min="0" value={String(i === 0 ? 0 : t[i]?.minPoints ?? "")} disabled={i === 0} />
-                <s-number-field label="Points multiplier" name={`tier${i}Mult`} min="0.1" max="5" step="0.05" value={String(t[i]?.multiplier ?? 1)} />
+                <s-text-field label={`Tier ${i + 1} name`} name={`tier${r.key}Name`} value={r.name || ""} required />
+                {i === 0 ? (
+                  <>
+                    <input type="hidden" name={`tier${r.key}Min`} value="0" />
+                    <s-number-field label="Starts at points" value="0" disabled details="Everyone starts here" />
+                  </>
+                ) : (
+                  <s-number-field label="Starts at points" name={`tier${r.key}Min`} min="1" value={String(r.minPoints ?? "")} />
+                )}
+                <s-number-field label="Points multiplier" name={`tier${r.key}Mult`} min="0.1" max="5" step="0.05" value={String(r.multiplier ?? 1)} details="1.5 = 50% more points" />
               </div>
-              <s-text-field label="Perk shown to customers" name={`tier${i}Perk`} value={t[i]?.perk || ""} />
+              <s-text-field label="Perk shown to customers" name={`tier${r.key}Perk`} value={r.perk || ""} />
+              {rows.length > 1 ? (
+                <div><s-button tone="critical" variant="tertiary" onClick={() => removeTier(r.key)}>Remove this tier</s-button></div>
+              ) : null}
             </div>
           ))}
+          {rows.length < MAX_TIERS ? (
+            <div><s-button onClick={addTier}>+ Add a tier</s-button></div>
+          ) : null}
           <div><s-button type="submit" variant="primary" disabled={busy}>Save</s-button></div>
         </Form>
       </s-section>

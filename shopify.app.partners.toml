@@ -35,6 +35,14 @@ redirect_urls = [ "https://hellfire-auctions.onrender.com/auth/callback" ]
 [build]
 automatically_update_urls_on_dev = false
 
+# Required by Shopify for storefront apps. Everything else the storefront code calls goes through the store's own
+# address (the app proxy) or is served by Shopify, so it isn't listed.
+[network_access]
+# Live Drops video playback (Cloudflare Stream, WebRTC)
+allowed_sources = [ "https://*.cloudflarestream.com" ]
+# The "email preferences" link on the My auctions page
+allowed_navigation_hosts = [ "hellfire-auctions.onrender.com" ]
+
 [app_proxy]
 url = "/api/proxy"
 prefix = "apps"

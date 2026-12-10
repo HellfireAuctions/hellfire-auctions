@@ -179,7 +179,7 @@ export default function Rewards() {
           <input type="hidden" name="intent" value="save" />
           <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
             <s-number-field label="Points per $1 spent" name="pointsPerDollar" min="0" max="100" value={String(program.pointsPerDollar)} />
-            <s-number-field label="Points for $1 of store credit" name="pointsPerCredit" min="1" value={String(program.pointsPerCredit)} details="500 means 500 points = $1" />
+            <s-number-field label="Points for $1 of store credit" name="pointsPerCredit" min="1" value={String(program.pointsPerCredit)} details="333 means 333 points = $1 (1,000 points ≈ $3)" />
             <s-number-field label="Auction win bonus (paid when the win is paid for)" name="winBonus" min="0" value={String(program.winBonus)} />
             <s-number-field label="Weekly bid streak bonus" name="streakBonus" min="0" value={String(program.streakBonus)} />
             <s-number-field label="Weeks in a row for the streak" name="streakWeeks" min="2" max="52" value={String(program.streakWeeks)} />

@@ -2,7 +2,7 @@
 // so a webhook Shopify sends twice can never pay points twice. Off for a store until its owner turns it on.
 import prisma from "./db.server.js";
 import {
-  normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak,
+  normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak, earnableAmount,
 } from "./rewards-core.js";
 
 const gid = (id) => (String(id).startsWith("gid://") ? String(id) : `gid://shopify/Customer/${id}`);
@@ -117,8 +117,8 @@ export async function onOrderPaid(shop, order, { storeCredit = 0 } = {}) {
   const customer = customerFromOrder(order);
   if (!program || !customer) return { applied: false, reason: program ? "guest checkout" : "rewards off" };
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customer.id) } } });
-  // Money paid with store credit (e.g. cashed-in rewards) never earns points again.
-  const amount = Math.max(0, Number(order.current_subtotal_price ?? order.subtotal_price ?? 0) - Math.max(0, Number(storeCredit) || 0));
+  // Gift cards bought and money paid with store credit (cashed-in rewards) never earn points.
+  const amount = earnableAmount(order, storeCredit);
   const delta = pointsForOrder(amount, program, member?.lifetimePoints || 0);
   const result = await applyPoints(shop, customer, { delta, kind: "order", refId: order.id, amount, note: `Order ${order.name || order.id}` });
   // Auction win bonus is paid when the win is PAID FOR (an unpaid win earns nothing). Every auction has its own product.
@@ -254,7 +254,7 @@ export async function redeem({ shop, customerId, dollars, currency, admin, reque
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: id } } });
   if (!member || member.points < cost) return { ok: false, error: "Not enough points yet." };
   const ref = requestId || `${id}:${Date.now()}`;
-  const took = await applyPoints(shop, { id }, { delta: -cost, kind: "redeem", refId: ref, note: `$${dollars} store credit` });
+  const took = await applyPoints(shop, { id }, { delta: -cost, kind: "redeem", refId: ref, amount: dollars, note: `$${dollars} store credit` });
   if (!took.applied) return { ok: false, error: "Already done." };
   try {
     const res = await admin.graphql(CREDIT, {

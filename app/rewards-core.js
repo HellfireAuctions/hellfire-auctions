@@ -64,6 +64,19 @@ export function pointsForOrder(amount, program, lifetimePoints = 0) {
   return Math.floor(dollars * p.pointsPerDollar * tier.multiplier);
 }
 
+/**
+ * The money in an order that can earn points: the goods (after discounts, before tax and shipping), minus
+ * gift cards bought (they earn when they're spent, so buying one never earns twice), minus money paid with
+ * store credit (cashed-in rewards never earn again).
+ */
+export function earnableAmount(order, storeCredit = 0) {
+  const subtotal = Number(order?.current_subtotal_price ?? order?.subtotal_price ?? 0) || 0;
+  const giftCards = (order?.line_items || [])
+    .filter((li) => li && li.gift_card)
+    .reduce((sum, li) => sum + (Number(li.price) || 0) * (Number(li.quantity) || 1), 0);
+  return Math.max(0, Math.round((subtotal - giftCards - Math.max(0, Number(storeCredit) || 0)) * 100) / 100);
+}
+
 /** Points to take back for a refund: the same share of the order's points as the share of money refunded. */
 export function pointsForRefund(refunded, orderTotal, orderPoints) {
   const total = Number(orderTotal) || 0;

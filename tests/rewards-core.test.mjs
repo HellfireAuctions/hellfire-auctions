@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeProgram, normalizeTiers, tierFor, pointsForOrder, pointsForRefund,
-  creditOptions, pointsValue, isoWeek, updateStreak,
+  creditOptions, pointsValue, isoWeek, updateStreak, earnableAmount,
 } from "../app/rewards-core.js";
 
 test("defaults: 1 point per $1, 100 points = $1 (500 points = $5)", () => {
@@ -55,6 +55,18 @@ test("credit options show what is affordable", () => {
   assert.deepEqual(o.slice(0, 3).map((x) => [x.dollars, x.affordable, x.short]), [[1, true, 0], [2, true, 0], [5, true, 0]]); // $5 = 500 points
   const few = creditOptions(240, {});
   assert.deepEqual(few.slice(0, 3).map((x) => [x.dollars, x.affordable, x.short]), [[1, true, 0], [2, true, 0], [5, false, 260]]);
+});
+
+test("gift cards bought and store credit used never earn points", () => {
+  const order = {
+    current_subtotal_price: "150.00",
+    line_items: [{ price: "50.00", quantity: 1 }, { price: "50.00", quantity: 2, gift_card: true }],
+  };
+  assert.equal(earnableAmount(order), 50); // $100 of gift cards left out
+  assert.equal(earnableAmount(order, 20), 30); // and $20 paid with store credit
+  assert.equal(earnableAmount(order, 500), 0); // never below zero
+  assert.equal(earnableAmount({ subtotal_price: "19.99", line_items: [] }), 19.99);
+  assert.equal(earnableAmount(null), 0);
 });
 
 test("ISO weeks", () => {

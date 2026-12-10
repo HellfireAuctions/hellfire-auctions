@@ -27,20 +27,21 @@ export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
   if (!rewardsAllowed(shop)) throw new Response("Not found", { status: 404 });
-  const [program, granted, members, stats] = await Promise.all([
+  const [program, granted, members] = await Promise.all([
     getProgram(shop),
     grantedScopes(admin).catch(() => []),
     prisma.rewardsMember.findMany({ where: { shop }, orderBy: { lifetimePoints: "desc" }, take: 10,
       select: { name: true, email: true, points: true, lifetimePoints: true, tier: true } }),
-    prisma.rewardsLedger.groupBy({ by: ["kind"], where: { shop }, _sum: { delta: true } }).catch(() => []),
   ]);
   const memberCount = await prisma.rewardsMember.count({ where: { shop } });
-  const sum = (k) => Math.abs(stats.find((s) => s.kind === k)?._sum?.delta || 0);
+  // Dollars cashed in, as they were at the time (older entries without a saved amount use the current rate).
+  const redeems = await prisma.rewardsLedger.findMany({ where: { shop, kind: "redeem" }, select: { delta: true, amount: true } }).catch(() => []);
+  const redeemedDollars = Math.floor(redeems.reduce((s, r) => s + (r.amount ?? Math.abs(r.delta) / program.pointsPerCredit), 0));
   // Tier names can be renamed at any time, so show each member's tier from the current tiers, not the stored name.
   const shown = members.map((m) => ({ ...m, tier: tierFor(m.lifetimePoints, program.tiers).tier.name }));
   return {
     program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
-    redeemedDollars: Math.floor(sum("redeem") / program.pointsPerCredit),
+    redeemedDollars,
   };
 };
 

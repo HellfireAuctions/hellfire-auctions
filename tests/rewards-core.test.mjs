@@ -5,13 +5,13 @@ import {
   creditOptions, pointsValue, isoWeek, updateStreak,
 } from "../app/rewards-core.js";
 
-test("defaults: 1 point per $1, 333 points = $1", () => {
+test("defaults: 1 point per $1, 100 points = $1 (500 points = $5)", () => {
   const p = normalizeProgram({});
   assert.equal(p.pointsPerDollar, 1);
-  assert.equal(p.pointsPerCredit, 333);
+  assert.equal(p.pointsPerCredit, 100);
   assert.equal(p.enabled, false);
-  assert.equal(pointsValue(1240, p), 3.72);
-  assert.equal(pointsValue(1000, p), 3); // 1,000 points ≈ $3
+  assert.equal(pointsValue(1240, p), 12.4);
+  assert.equal(pointsValue(500, p), 5);
 });
 
 test("bad settings are cleaned, never trusted", () => {
@@ -52,7 +52,9 @@ test("refunds take back the same share of points", () => {
 
 test("credit options show what is affordable", () => {
   const o = creditOptions(1240, {});
-  assert.deepEqual(o.slice(0, 3).map((x) => [x.dollars, x.affordable, x.short]), [[1, true, 0], [2, true, 0], [5, false, 425]]); // $5 = 1,665 points
+  assert.deepEqual(o.slice(0, 3).map((x) => [x.dollars, x.affordable, x.short]), [[1, true, 0], [2, true, 0], [5, true, 0]]); // $5 = 500 points
+  const few = creditOptions(240, {});
+  assert.deepEqual(few.slice(0, 3).map((x) => [x.dollars, x.affordable, x.short]), [[1, true, 0], [2, true, 0], [5, false, 260]]);
 });
 
 test("ISO weeks", () => {

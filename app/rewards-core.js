@@ -32,12 +32,12 @@ export function normalizeTiers(tiers) {
   return list;
 }
 
-/** The program's numbers, cleaned. Missing values fall back to the defaults (333 points = $1, so 1,000 points ≈ $3). */
+/** The program's numbers, cleaned. Missing values fall back to the defaults (100 points = $1, so 500 points = $5). */
 export function normalizeProgram(p = {}) {
   return {
     enabled: Boolean(p.enabled),
     pointsPerDollar: asInt(p.pointsPerDollar, 1, 0, 100),
-    pointsPerCredit: asInt(p.pointsPerCredit, 333, 1, 100_000),
+    pointsPerCredit: asInt(p.pointsPerCredit, 100, 1, 100_000),
     winBonus: asInt(p.winBonus, 50),
     streakBonus: asInt(p.streakBonus, 200),
     streakWeeks: asInt(p.streakWeeks, 4, 2, 52),

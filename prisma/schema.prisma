@@ -133,6 +133,7 @@ model NotificationPref {
   outbid     Boolean  @default(true)
   reminders  Boolean  @default(true)
   results    Boolean  @default(true)
+  rewards    Boolean  @default(true) // rewards notices: new tier reached, points about to expire
   essentialOnly Boolean @default(false)
   updatedAt  DateTime @default(now()) @updatedAt
 
@@ -261,6 +262,9 @@ model RewardsProgram {
   streakBonus     Int      @default(200)
   streakWeeks     Int      @default(4)
   referralBonus   Int      @default(100)
+  friendBonus     Int      @default(100) // to the friend who used a share link, on their first paid order
+  signupBonus     Int      @default(50)  // welcome bonus, once per customer
+  birthdayBonus   Int      @default(100) // once a year, in the birthday month
   reviewBonus     Int      @default(25)
   expiryMonths    Int      @default(12) // 0 = never
   tiers           Json?    // [{name, minPoints, multiplier, perk}]
@@ -280,11 +284,15 @@ model RewardsMember {
   tier           String?
   streakWeeks    Int       @default(0)
   lastBidWeek    String?   // ISO week of the last bid, e.g. 2026-W49
+  referralCode   String?   // the code in this member's share link
+  birthday       String?   // "MM-DD", set once by the customer
+  birthdaySetAt  DateTime?
   lastActivityAt DateTime  @default(now())
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
   @@unique([shop, customerId])
+  @@unique([shop, referralCode])
   @@index([shop, lifetimePoints])
 }
 

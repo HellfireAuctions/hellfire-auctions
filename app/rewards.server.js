@@ -3,7 +3,15 @@
 import prisma from "./db.server.js";
 import {
   normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak, earnableAmount,
+  tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue,
 } from "./rewards-core.js";
+
+// Emails are loaded only when one is actually sent (keeps this file light and free of import loops).
+function notify(fn, args) {
+  import("./notifications.server.js")
+    .then((m) => (m[fn] ? m[fn](args) : null))
+    .catch((e) => console.error(`[REWARDS] ${fn}`, e?.message || e));
+}
 
 const gid = (id) => (String(id).startsWith("gid://") ? String(id) : `gid://shopify/Customer/${id}`);
 
@@ -49,13 +57,15 @@ export async function applyPoints(shop, customer, { delta, kind, refId, note, am
       const lifetime = member.lifetimePoints + (delta > 0 && kind !== "adjust" ? delta : 0) + (kind === "refund" ? delta : 0);
       const program = await tx.rewardsProgram.findUnique({ where: { shop } });
       const { tier } = tierFor(Math.max(0, lifetime), program?.tiers);
+      const reached = delta > 0 ? tierReached(member.lifetimePoints, lifetime, program?.tiers) : null;
       const updated = await tx.rewardsMember.update({
         where: { id: member.id },
         data: { points, lifetimePoints: Math.max(0, lifetime), tier: tier.name, lastActivityAt: new Date() },
       });
-      return { applied: true, member: updated };
+      return { applied: true, member: updated, reached };
     }, { hfQuiet: true }).then((r) => {
       forgetViews(shop, customerId);
+      if (r.reached && r.member?.email) notify("notifyRewardsTier", { shop, member: r.member, tier: r.reached });
       return r;
     });
   } catch (e) {
@@ -107,7 +117,98 @@ export async function expireInactive(shop, program, now = new Date(), force = fa
       delta: -m.points, kind: "expire", refId: `${m.customerId}:${today}`, note: `Expired after ${program.expiryMonths} months without activity`,
     });
   }
+  await warnExpiring(shop, program, now, cutoff).catch((e) => console.error("[REWARDS] expiry warning", e?.message || e));
   return stale.length;
+}
+
+/** Points that will expire within 14 days: email the member once (a 0-point ledger note stops repeats). */
+async function warnExpiring(shop, program, now, cutoff) {
+  const soon = new Date(cutoff.getTime() + 14 * 86400000);
+  const members = await prisma.rewardsMember.findMany({
+    where: { shop, points: { gt: 0 }, email: { not: null }, lastActivityAt: { gte: cutoff, lt: soon } }, take: 200,
+  });
+  for (const m of members) {
+    const expires = new Date(m.lastActivityAt);
+    expires.setMonth(expires.getMonth() + program.expiryMonths);
+    try {
+      await prisma.rewardsLedger.create({
+        data: { shop, customerId: m.customerId, delta: 0, kind: "expiry-notice", refId: `${m.customerId}:${m.lastActivityAt.toISOString().slice(0, 10)}`, note: "Expiry reminder sent" },
+      });
+    } catch (e) {
+      if (isDuplicate(e)) continue; // already told about this date
+      throw e;
+    }
+    notify("notifyRewardsExpiring", { shop, member: m, expires, value: pointsValue(m.points, program) });
+  }
+}
+
+/** Welcome bonus: once per customer, the first time they show up as a member. */
+async function welcome(shop, customer, program) {
+  if (!program.signupBonus || !customer?.id) return { applied: false };
+  const had = await prisma.rewardsLedger.findUnique({ where: { shop_kind_refId: { shop, kind: "signup", refId: gid(customer.id) } } });
+  if (had) return { applied: false, reason: "already welcomed" };
+  return applyPoints(shop, customer, { delta: program.signupBonus, kind: "signup", refId: gid(customer.id), note: "Welcome bonus" });
+}
+
+/** Birthday bonus: once a year, in the birthday month (birthday saved at least 30 days earlier). */
+async function birthdayBonus(shop, customer, member, program, now = new Date()) {
+  if (!program.birthdayBonus || !member || !birthdayDue(member, now)) return { applied: false };
+  return applyPoints(shop, customer, {
+    delta: program.birthdayBonus, kind: "birthday", refId: `${gid(customer.id)}:${now.getUTCFullYear()}`, note: "Happy birthday!",
+  });
+}
+
+/** The member's share code, made the first time it's needed. */
+async function referralCodeFor(shop, member) {
+  if (member.referralCode) return member.referralCode;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const saved = await prisma.rewardsMember.update({ where: { id: member.id }, data: { referralCode: newReferralCode() } });
+      return saved.referralCode;
+    } catch (e) {
+      if (!isDuplicate(e)) throw e; // a code clash: try another
+    }
+  }
+  return null;
+}
+
+/** Saved once by the customer. Changing it later isn't allowed (so it can't be moved to collect twice). */
+export async function setBirthday(shop, customerId, month, day) {
+  const birthday = cleanBirthday(month, day);
+  if (!birthday) return { ok: false, error: "Pick a real date." };
+  const id = gid(customerId);
+  const member = await prisma.rewardsMember.upsert({
+    where: { shop_customerId: { shop, customerId: id } }, create: { shop, customerId: id }, update: {},
+  });
+  if (member.birthday) return { ok: false, error: "Your birthday is already saved." };
+  await prisma.rewardsMember.update({ where: { id: member.id }, data: { birthday, birthdaySetAt: new Date() } });
+  forgetViews(shop, id);
+  return { ok: true, birthday };
+}
+
+/** A friend's first order came in through a member's share link: both earn (once per friend, ever). */
+async function payReferral(shop, order, customer, amount, program) {
+  const code = referralFromOrder(order);
+  if (!code || (!program.referralBonus && !program.friendBonus)) return null;
+  const referrer = await prisma.rewardsMember.findUnique({ where: { shop_referralCode: { shop, referralCode: code } } });
+  const earlier = await prisma.rewardsLedger.count({
+    where: { shop, customerId: gid(customer.id), kind: "order", NOT: { refId: String(order.id) } },
+  });
+  const decision = referralDecision({ referrer, friendId: customer.id, friendEmail: customer.email, amount, friendOrderedBefore: earlier > 0 });
+  if (!decision.ok) {
+    console.log("[REWARDS] referral not paid", JSON.stringify({ shop, order: order.id, reason: decision.reason }));
+    return decision;
+  }
+  const friendKey = gid(customer.id);
+  if (program.friendBonus) {
+    await applyPoints(shop, customer, { delta: program.friendBonus, kind: "referral-friend", refId: friendKey, note: "Referral bonus: welcome!" });
+  }
+  if (program.referralBonus) {
+    await applyPoints(shop, { id: referrer.customerId }, {
+      delta: program.referralBonus, kind: "referral", refId: friendKey, note: `Referral: ${customer.name ? customer.name.split(" ")[0] : "a friend"} placed their first order`,
+    });
+  }
+  return decision;
 }
 
 /** orders/paid webhook: points for the goods (after discounts, before tax and shipping). */
@@ -116,11 +217,14 @@ export async function onOrderPaid(shop, order, { storeCredit = 0 } = {}) {
   if (program) await expireInactive(shop, program).catch((e) => console.error("[REWARDS] expiry", e?.message || e));
   const customer = customerFromOrder(order);
   if (!program || !customer) return { applied: false, reason: program ? "guest checkout" : "rewards off" };
+  await welcome(shop, customer, program);
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customer.id) } } });
   // Gift cards bought and money paid with store credit (cashed-in rewards) never earn points.
   const amount = earnableAmount(order, storeCredit);
   const delta = pointsForOrder(amount, program, member?.lifetimePoints || 0);
   const result = await applyPoints(shop, customer, { delta, kind: "order", refId: order.id, amount, note: `Order ${order.name || order.id}` });
+  await payReferral(shop, order, customer, amount, program).catch((e) => console.error("[REWARDS] referral", e?.message || e));
+  await birthdayBonus(shop, customer, member, program).catch((e) => console.error("[REWARDS] birthday", e?.message || e));
   // Auction win bonus is paid when the win is PAID FOR (an unpaid win earns nothing). Every auction has its own product.
   const productIds = [...new Set((order.line_items || []).map((li) => li.product_id).filter(Boolean).map(String))];
   if (productIds.length && program.winBonus) {
@@ -205,13 +309,22 @@ export async function memberView(shop, customerId) {
 async function readMemberView(shop, customerId) {
   const program = await getProgram(shop);
   if (!program.enabled) return { enabled: false };
-  const member = customerId
-    ? await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customerId) } } })
-    : null;
+  expireInactive(shop, program).catch((e) => console.error("[REWARDS] expiry", e?.message || e)); // at most once a day
+  let member = null;
+  if (customerId) {
+    const customer = { id: customerId };
+    await welcome(shop, customer, program).catch((e) => console.error("[REWARDS] welcome", e?.message || e));
+    member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customerId) } } });
+    if (member) {
+      const paid = await birthdayBonus(shop, customer, member, program).catch(() => ({ applied: false }));
+      if (paid.applied) member = paid.member;
+      member.referralCode = await referralCodeFor(shop, member).catch(() => member.referralCode);
+    }
+  }
   const points = member?.points || 0;
   const t = tierFor(member?.lifetimePoints || 0, program.tiers);
   const history = member
-    ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: member.customerId }, orderBy: { createdAt: "desc" }, take: 10 })
+    ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: member.customerId, NOT: { delta: 0 } }, orderBy: { createdAt: "desc" }, take: 10 })
     : [];
   return {
     enabled: true,
@@ -222,8 +335,12 @@ async function readMemberView(shop, customerId) {
     streak: { weeks: member?.streakWeeks || 0, goal: program.streakWeeks, bonus: program.streakBonus },
     earn: {
       perDollar: program.pointsPerDollar, win: program.winBonus, streak: program.streakBonus,
-      referral: program.referralBonus, review: program.reviewBonus,
+      referral: program.referralBonus, friend: program.friendBonus, signup: program.signupBonus,
+      birthday: program.birthdayBonus, review: program.reviewBonus,
     },
+    multiplier: t.tier.multiplier,
+    referral: member?.referralCode ? { code: member.referralCode, bonus: program.referralBonus, friend: program.friendBonus } : null,
+    birthday: member ? { saved: Boolean(member.birthday), bonus: program.birthdayBonus } : null,
     tiers: program.tiers,
     options: creditOptions(points, program),
     pointsPerCredit: program.pointsPerCredit,

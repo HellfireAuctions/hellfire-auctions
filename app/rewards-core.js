@@ -7,7 +7,12 @@ export const DEFAULT_TIERS = [
   { name: "Gold", minPoints: 2000, multiplier: 1.5, perk: "1.5x points" },
 ];
 
-export const EARN_KINDS = ["order", "win", "streak", "referral", "review", "adjust"];
+export const EARN_KINDS = ["order", "win", "streak", "referral", "referral-friend", "signup", "birthday", "review", "adjust"];
+
+/** A friend's referred order must be at least this much (after gift cards and store credit) to pay referral points. */
+export const REFERRAL_MIN_ORDER = 10;
+/** A birthday must be saved this long before its first bonus, so nobody sets "this month" to grab points. */
+export const BIRTHDAY_WAIT_DAYS = 30;
 
 function asInt(v, fallback, min = 0, max = 1_000_000) {
   const n = Math.round(Number(v));
@@ -42,6 +47,9 @@ export function normalizeProgram(p = {}) {
     streakBonus: asInt(p.streakBonus, 200),
     streakWeeks: asInt(p.streakWeeks, 4, 2, 52),
     referralBonus: asInt(p.referralBonus, 100),
+    friendBonus: asInt(p.friendBonus, 100),
+    signupBonus: asInt(p.signupBonus, 50),
+    birthdayBonus: asInt(p.birthdayBonus, 100),
     reviewBonus: asInt(p.reviewBonus, 25),
     expiryMonths: asInt(p.expiryMonths, 12, 0, 120),
     tiers: normalizeTiers(p.tiers),
@@ -130,4 +138,77 @@ export function updateStreak({ lastBidWeek, streakWeeks }, now, goal) {
   const streak = (continues ? streakWeeks : 0) + 1;
   if (streak >= goal) return { lastBidWeek: week, streakWeeks: 0, earned: true };
   return { lastBidWeek: week, streakWeeks: streak, earned: false };
+}
+
+// ---------- referrals ----------
+
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L: easy to read out loud
+
+/** A new share code. `random` returns numbers in [0, 1) (tests pass their own). */
+export function newReferralCode(random = Math.random, length = 7) {
+  let s = "";
+  for (let i = 0; i < length; i++) s += CODE_CHARS[Math.floor(random() * CODE_CHARS.length) % CODE_CHARS.length];
+  return s;
+}
+
+/** A code typed or carried in a link, cleaned; null if it can't be one of ours. */
+export function cleanReferralCode(value) {
+  const s = String(value || "").trim().toUpperCase();
+  return /^[A-Z0-9]{4,12}$/.test(s) ? s : null;
+}
+
+/** The referral code an order carries (set on the cart by the share link), if any. */
+export function referralFromOrder(order) {
+  const attrs = order?.note_attributes || order?.attributes || [];
+  const hit = (Array.isArray(attrs) ? attrs : []).find((a) => a && /^_?hf_ref$/i.test(String(a.name || a.key || "")));
+  return cleanReferralCode(hit?.value);
+}
+
+/**
+ * Should this order pay referral points? Both the member who shared and the friend earn, once per friend, ever.
+ * Blocks: sharing with yourself (same customer or same email), friends who already ordered, tiny orders.
+ */
+export function referralDecision({ referrer, friendId, friendEmail, amount, friendOrderedBefore }) {
+  if (!referrer) return { ok: false, reason: "unknown code" };
+  const tail = (v) => String(v || "").split("/").pop();
+  if (tail(referrer.customerId) === tail(friendId)) return { ok: false, reason: "own link" };
+  const a = String(referrer.email || "").trim().toLowerCase();
+  const b = String(friendEmail || "").trim().toLowerCase();
+  if (a && b && a === b) return { ok: false, reason: "same email" };
+  if (friendOrderedBefore) return { ok: false, reason: "not a new customer" };
+  if (!(Number(amount) >= REFERRAL_MIN_ORDER)) return { ok: false, reason: "order too small" };
+  return { ok: true };
+}
+
+// ---------- birthdays ----------
+
+/** "MM-DD" from a month and day, or null if it isn't a real date (Feb 29 allowed). */
+export function cleanBirthday(month, day) {
+  const m = Math.trunc(Number(month)), d = Math.trunc(Number(day));
+  if (!(m >= 1 && m <= 12 && d >= 1)) return null;
+  const days = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+  if (d > days) return null;
+  return `${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/** Is the birthday bonus due now? In the birthday month, once the birthday has been saved long enough. */
+export function birthdayDue({ birthday, birthdaySetAt }, now = new Date()) {
+  if (!birthday || !birthdaySetAt) return false;
+  const month = Number(String(birthday).slice(0, 2));
+  if (month !== now.getUTCMonth() + 1) return false;
+  return now - new Date(birthdaySetAt) >= BIRTHDAY_WAIT_DAYS * 86400000;
+}
+
+// ---------- tiers and previews ----------
+
+/** The tier reached when lifetime points go from `before` to `after`, or null if no new tier was reached. */
+export function tierReached(before, after, tiers) {
+  const a = tierFor(Math.max(0, before), tiers).tier;
+  const b = tierFor(Math.max(0, after), tiers).tier;
+  return b.minPoints > a.minPoints ? b : null;
+}
+
+/** "Earn N points" on a product page: the price, at the shopper's own tier. */
+export function earnPreview(price, program, lifetimePoints = 0) {
+  return pointsForOrder(price, program, lifetimePoints);
 }

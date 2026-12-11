@@ -167,7 +167,8 @@ html:has(#hellfire-auction-runtime[data-auction-product="true"]) product-price {
     "label": {{ block.settings.rewards_label | json }},
     "designMode": {{ request.design_mode | json }},
     "locale": {{ request.locale.iso_code | json }},
-    "currency": {{ shop.currency | json }}
+    "currency": {{ shop.currency | json }},
+    "productPrice": {% if request.page_type == 'product' and product %}{{ product.selected_or_first_available_variant.price | divided_by: 100.0 | json }}{% else %}null{% endif %}
   }
 </script>
 <script src="{{ 'rewards.js' | asset_url }}" defer></script>

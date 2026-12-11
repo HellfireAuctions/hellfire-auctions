@@ -32,6 +32,7 @@ export async function getPrefs(shop, customerId) {
     outbid: row?.outbid ?? true,
     reminders: row?.reminders ?? true,
     results: row?.results ?? true,
+    rewards: row?.rewards ?? true,
     essentialOnly: row?.essentialOnly ?? false,
   };
 }
@@ -41,6 +42,7 @@ export async function savePrefs(shop, customerId, prefs) {
     outbid: Boolean(prefs.outbid),
     reminders: Boolean(prefs.reminders),
     results: Boolean(prefs.results),
+    rewards: prefs.rewards === undefined ? true : Boolean(prefs.rewards),
     essentialOnly: Boolean(prefs.essentialOnly),
   };
   await prisma.notificationPref.upsert({

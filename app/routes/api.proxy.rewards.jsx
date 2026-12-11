@@ -1,11 +1,11 @@
 import { proxyAuth } from "../proxy-auth.server";
 import { unauthenticated } from "../shopify.server";
 import { shopCurrency } from "../currency.server";
-import { memberView, redeem } from "../rewards.server";
+import { memberView, redeem, setBirthday } from "../rewards.server";
 import { rewardsAllowed } from "../rewards-shopify.server";
 
 // Storefront rewards panel: GET shows the shopper's points (or how the program works when signed out),
-// POST turns points into store credit. Shopify signs every request; the shopper's id comes from Shopify, not the page.
+// POST turns points into store credit (or, with intent=birthday, saves the shopper's birthday once). Shopify signs every request; the shopper's id comes from Shopify, not the page.
 export const loader = async ({ request }) => {
   const { session } = await proxyAuth(request);
   const url = new URL(request.url);
@@ -35,6 +35,10 @@ export const action = async ({ request }) => {
   lastTry.set(key, Date.now());
 
   const form = await request.formData();
+  if (form.get("intent") === "birthday") {
+    const result = await setBirthday(shop, customerId, form.get("month"), form.get("day"));
+    return Response.json(result, { status: result.ok ? 200 : 409 });
+  }
   const dollars = Number(form.get("dollars"));
   const requestId = String(form.get("request_id") || "").slice(0, 64) || undefined;
   const { admin } = await unauthenticated.admin(shop);

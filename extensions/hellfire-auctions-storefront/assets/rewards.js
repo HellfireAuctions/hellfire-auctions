@@ -19,6 +19,25 @@
   function get(s, k) { try { return s ? JSON.parse(s.getItem(k) || "null") : null; } catch (e) { return null; } }
   function set(s, k, v) { try { if (s) s.setItem(k, JSON.stringify(v)); } catch (e) {} }
 
+  // ---------- referral links ----------
+  // A friend arrives with ?hfref=CODE. The code is kept for 30 days and put on their cart (hidden "_hf_ref"),
+  // so it rides along to the order and the app can pay both people when that first order is paid.
+  (function captureReferral() {
+    try {
+      var m = location.search.match(/[?&]hfref=([A-Za-z0-9]{4,12})/);
+      if (m) set(local, "hf_ref", { c: m[1].toUpperCase(), t: Date.now() });
+      var r = get(local, "hf_ref");
+      if (!r || !r.c || Date.now() - r.t > 30 * 86400000) return;
+      if (get(session, "hf_ref_set") === r.c) return; // once per visit
+      var base = (window.Shopify && Shopify.routes && Shopify.routes.root) || "/";
+      fetch(base + "cart/update.js", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ attributes: { _hf_ref: r.c } }),
+      }).then(function (res) { if (res.ok) set(session, "hf_ref_set", r.c); }).catch(function () {});
+    } catch (e) {}
+  })();
+
   var off = get(local, OFF_KEY);
   if (off && Date.now() - off.t < 6 * 3600 * 1000 && !cfg.designMode) return;
 
@@ -108,9 +127,12 @@
 
   function earnList(d) {
     var e = d.earn, out = [];
+    if (e.signup) out.push(["+" + n(e.signup), "Join (create an account)"]);
     if (e.perDollar) out.push([n(e.perDollar) + " pt / " + money(1).replace(/\.00$/, ""), "Every order"]);
     if (e.win) out.push(["+" + n(e.win), "Win an auction (paid)"]);
     if (e.streak) out.push(["+" + n(e.streak), "Bid " + d.streak.goal + " weeks in a row"]);
+    if (e.referral) out.push(["+" + n(e.referral), "Refer a friend (their first order)"]);
+    if (e.birthday) out.push(["+" + n(e.birthday), "Your birthday"]);
     return out.map(function (x) { return '<div class="row"><span>' + esc(x[1]) + "</span><b>" + esc(x[0]) + "</b></div>"; }).join("");
   }
 
@@ -139,8 +161,24 @@
           data.options.slice(0, 4).map(function (op) {
             return '<button class="opt" data-act="redeem" data-d="' + op.dollars + '"' + (op.affordable ? "" : " disabled") + "><b>" +
               esc(money(op.dollars).replace(/\.00$/, "")) + "</b>" + (op.affordable ? n(op.cost) + " points" : n(op.short) + " more") + "</button>";
-          }).join("") + '</div><div class="muted" id="msg" role="status" style="margin-top:8px"></div></div>' +
-          '<div class="card">' + earnList(data) + "</div>";
+          }).join("") + '</div><div class="muted" id="msg" role="status" style="margin-top:8px"></div></div>';
+        if (data.referral && (data.referral.bonus || data.referral.friend)) {
+          var link = location.origin + ((window.Shopify && Shopify.routes && Shopify.routes.root) || "/") + "?hfref=" + data.referral.code;
+          h += '<div class="card"><p class="h" style="font-size:16px">Refer a friend</p>' +
+            '<div class="muted">' + (data.referral.friend ? "They get " + n(data.referral.friend) + " points on their first order" : "Share your link") +
+            (data.referral.bonus ? ", you get " + n(data.referral.bonus) + "." : ".") + "</div>" +
+            '<input class="opt" readonly value="' + esc(link) + '" aria-label="Your referral link" style="width:100%;font-size:13px">' +
+            '<button class="go" data-act="copy" data-link="' + esc(link) + '">Copy my link</button></div>';
+        }
+        if (data.birthday && !data.birthday.saved && data.birthday.bonus) {
+          var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+          h += '<div class="card"><p class="h" style="font-size:16px">Birthday bonus</p>' +
+            '<div class="muted">Get ' + n(data.birthday.bonus) + " points every year in your birthday month. You can set it once.</div>" +
+            '<div class="grid"><select class="opt" id="bm" aria-label="Month">' + months.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + "</option>"; }).join("") +
+            '</select><select class="opt" id="bd" aria-label="Day">' + Array.apply(null, Array(31)).map(function (_, i) { return "<option>" + (i + 1) + "</option>"; }).join("") +
+            '</select></div><button class="go" data-act="birthday">Save my birthday</button><div class="muted" id="bmsg" role="status"></div></div>';
+        }
+        h += '<div class="card">' + earnList(data) + "</div>";
         if (data.history && data.history.length) {
           h += '<div><p class="h" style="font-size:16px;margin-bottom:6px">Recent</p>' + data.history.slice(0, 5).map(function (x) {
             return '<div class="row"><span>' + esc(x.note || x.kind) + "</span><b>" + (x.delta > 0 ? "+" : "") + n(x.delta) + "</b></div>";
@@ -170,9 +208,50 @@
     void btn;
   }
 
+  function copyLink(btn) {
+    var link = btn.getAttribute("data-link");
+    var done = function () { btn.textContent = "Copied!"; setTimeout(function () { btn.textContent = "Copy my link"; }, 2000); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { btn.textContent = link; });
+    else btn.textContent = link;
+  }
+
+  function saveBirthday(btn) {
+    var msg = root.getElementById("bmsg");
+    var body = new URLSearchParams({ intent: "birthday", month: root.getElementById("bm").value, day: root.getElementById("bd").value });
+    btn.disabled = true;
+    fetch(ENDPOINT, { method: "POST", credentials: "same-origin", body: body, headers: { Accept: "application/json" } })
+      .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+      .then(function (r) {
+        if (r && r.ok) return load(true).then(function (d) { if (d) data = d; render(); });
+        btn.disabled = false;
+        if (msg) msg.textContent = (r && r.error) || "That didn't save. Please try again.";
+      });
+  }
+
+  // "Earn N points" on product pages (and the win bonus on auctions), in the theme's own text style.
+  function showEarnHint(d) {
+    if (cfg.productPrice == null || !d || !d.enabled || !d.earn) return;
+    if (document.getElementById("hellfire-earn-hint")) return;
+    var isAuction = Boolean(document.getElementById("hellfire-auction-root"));
+    var pts = Math.floor(Math.floor(Number(cfg.productPrice) || 0) * (d.earn.perDollar || 0) * (d.multiplier || 1));
+    var text = isAuction
+      ? (d.earn.win ? "Win this and earn +" + n(d.earn.win) + " bonus points, plus points on what you pay" : "")
+      : (pts > 0 ? "Earn " + n(pts) + " reward points with this" : "");
+    if (!text) return;
+    var anchor = isAuction ? document.getElementById("hellfire-auction-root")
+      : document.querySelector('main form[action*="/cart/add"], form[action*="/cart/add"]');
+    if (!anchor || !anchor.parentNode) return;
+    var el = document.createElement("p");
+    el.id = "hellfire-earn-hint";
+    el.textContent = "★ " + text;
+    el.style.cssText = "margin:8px 0;font-size:0.9em;opacity:.85";
+    if (isAuction) anchor.parentNode.insertBefore(el, anchor.nextSibling); else anchor.parentNode.insertBefore(el, anchor);
+  }
+
   function mount(d) {
     data = d;
     if (!data || !data.enabled) return;
+    try { showEarnHint(data); } catch (e) {}
     look = readLook();
     host = document.createElement("div");
     host.id = "hellfire-rewards";
@@ -183,6 +262,8 @@
       if (a === "toggle") { open = !open; render(); if (open) load(true).then(function (d2) { if (d2) { data = d2; render(); } }); }
       else if (a === "close") { open = false; render(); }
       else if (a === "redeem") redeem(Number(t.getAttribute("data-d")), t);
+      else if (a === "copy") copyLink(t);
+      else if (a === "birthday") saveBirthday(t);
     });
     document.addEventListener("keydown", function (e) { if (open && e.key === "Escape") { open = false; render(); } });
     document.body.appendChild(host);

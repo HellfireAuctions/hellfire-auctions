@@ -89,3 +89,64 @@ test("bid streak: once per week, resets on a missed week, pays at the goal", () 
   let y = { lastBidWeek: "2026-W53", streakWeeks: 2 };
   y = updateStreak(y, new Date("2027-01-05T12:00:00Z"), goal); assert.equal(y.streakWeeks, 3);
 });
+
+import {
+  newReferralCode, cleanReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue,
+  tierReached, earnPreview, REFERRAL_MIN_ORDER,
+} from "../app/rewards-core.js";
+
+test("new bonuses have sensible defaults and are cleaned", () => {
+  const p = normalizeProgram({});
+  assert.equal(p.signupBonus, 50);
+  assert.equal(p.birthdayBonus, 100);
+  assert.equal(p.referralBonus, 100);
+  assert.equal(p.friendBonus, 100);
+  assert.equal(normalizeProgram({ friendBonus: -9 }).friendBonus, 0);
+});
+
+test("referral codes: readable, cleaned, found on the order", () => {
+  let i = 0;
+  const code = newReferralCode(() => (i++ % 10) / 10);
+  assert.match(code, /^[A-HJ-NP-Z2-9]{7}$/);
+  assert.equal(cleanReferralCode(" ab12cd "), "AB12CD");
+  assert.equal(cleanReferralCode("x"), null);
+  assert.equal(cleanReferralCode("<script>"), null);
+  assert.equal(referralFromOrder({ note_attributes: [{ name: "_hf_ref", value: "ab12cd" }] }), "AB12CD");
+  assert.equal(referralFromOrder({ note_attributes: [{ name: "other", value: "ab12cd" }] }), null);
+  assert.equal(referralFromOrder({}), null);
+});
+
+test("referrals pay only for real new friends", () => {
+  const referrer = { customerId: "gid://shopify/Customer/1", email: "Pat@Example.com" };
+  const base = { referrer, friendId: "2", friendEmail: "sam@example.com", amount: 40, friendOrderedBefore: false };
+  assert.deepEqual(referralDecision(base), { ok: true });
+  assert.equal(referralDecision({ ...base, referrer: null }).reason, "unknown code");
+  assert.equal(referralDecision({ ...base, friendId: "gid://shopify/Customer/1" }).reason, "own link");
+  assert.equal(referralDecision({ ...base, friendEmail: "pat@example.com " }).reason, "same email");
+  assert.equal(referralDecision({ ...base, friendOrderedBefore: true }).reason, "not a new customer");
+  assert.equal(referralDecision({ ...base, amount: REFERRAL_MIN_ORDER - 0.01 }).reason, "order too small");
+  assert.equal(referralDecision({ ...base, amount: REFERRAL_MIN_ORDER }).ok, true);
+});
+
+test("birthdays: real dates only, paid in the birthday month after 30 days", () => {
+  assert.equal(cleanBirthday(3, 9), "03-09");
+  assert.equal(cleanBirthday(2, 29), "02-29");
+  assert.equal(cleanBirthday(2, 30), null);
+  assert.equal(cleanBirthday(13, 1), null);
+  assert.equal(cleanBirthday("x", 1), null);
+  const now = new Date("2026-12-15T12:00:00Z");
+  assert.equal(birthdayDue({ birthday: "12-03", birthdaySetAt: "2026-10-01T00:00:00Z" }, now), true);
+  assert.equal(birthdayDue({ birthday: "12-03", birthdaySetAt: "2026-12-01T00:00:00Z" }, now), false); // set too recently
+  assert.equal(birthdayDue({ birthday: "11-03", birthdaySetAt: "2026-01-01T00:00:00Z" }, now), false); // not this month
+  assert.equal(birthdayDue({ birthday: null, birthdaySetAt: null }, now), false);
+});
+
+test("tier reached and product page preview", () => {
+  const tiers = [{ name: "Plankton", minPoints: 0 }, { name: "Starfish", minPoints: 1000, multiplier: 1.25 }, { name: "Shark", minPoints: 2000, multiplier: 1.5 }];
+  assert.equal(tierReached(900, 1100, tiers).name, "Starfish");
+  assert.equal(tierReached(900, 2500, tiers).name, "Shark");
+  assert.equal(tierReached(1100, 1200, tiers), null);
+  assert.equal(tierReached(1100, 900, tiers), null);
+  assert.equal(earnPreview(49.99, { tiers }, 0), 49);
+  assert.equal(earnPreview(49.99, { tiers }, 2000), 73); // Shark 1.5x
+});

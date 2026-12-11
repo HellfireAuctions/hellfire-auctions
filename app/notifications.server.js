@@ -990,3 +990,72 @@ export async function notifyMerchantDropUnpaid({ shop, saleTitle, total, currenc
     return false;
   }
 }
+
+// ---------- Rewards (beta) ----------
+// Optional emails: the customer can turn "Rewards" off on their email preferences page.
+
+async function rewardsShop(shop) {
+  const { admin } = await unauthenticated.admin(shop);
+  const response = await admin.graphql(`#graphql
+    query RewardsShop { shop { name email contactEmail currencyCode primaryDomain { url } } }`);
+  return (await response.json())?.data?.shop || {};
+}
+
+function rewardsMoney(value, currency) {
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: currency || "USD" }).format(value);
+  } catch {
+    return `$${Number(value).toFixed(2)}`;
+  }
+}
+
+async function sendRewardsEmail({ shop, member, subject, heading, lines }) {
+  if (!notificationsEnabled() || !member?.email) return;
+  if (!(await prefsAllow(shop, member.customerId, "rewards", "REWARDS"))) return; // turned off by the customer
+  const info = await rewardsShop(shop);
+  const lang = await customerLanguage(shop, member.customerId);
+  await sendEmail({
+    to: member.email,
+    subject,
+    heading,
+    lines,
+    buttonLabel: "See my rewards",
+    buttonUrl: info.primaryDomain?.url || null,
+    shopName: info.name || shop,
+    replyTo: info.contactEmail || info.email || undefined,
+    prefsUrl: prefsUrl(shop, member.customerId, lang),
+    lang,
+  });
+}
+
+/** A member just reached a new tier. */
+export async function notifyRewardsTier({ shop, member, tier }) {
+  const first = String(member.name || "").split(" ")[0];
+  await sendRewardsEmail({
+    shop,
+    member,
+    subject: `You reached ${tier.name}!`,
+    heading: `${first ? first + ", y" : "Y"}ou're now ${tier.name}`,
+    lines: [
+      `You've earned enough points to reach ${tier.name}.`,
+      tier.perk ? `Your new perk: ${tier.perk}.` : `Keep earning to unlock more.`,
+      `You have ${Number(member.points).toLocaleString("en-US")} points to spend.`,
+    ],
+  });
+}
+
+/** A member's points will expire soon because they haven't shopped or bid for a while. */
+export async function notifyRewardsExpiring({ shop, member, expires, value }) {
+  const info = await rewardsShop(shop).catch(() => ({}));
+  const day = new Date(expires).toLocaleDateString("en-US", { month: "long", day: "numeric" });
+  await sendRewardsEmail({
+    shop,
+    member,
+    subject: `Your ${Number(member.points).toLocaleString("en-US")} points expire ${day}`,
+    heading: "Don't lose your points",
+    lines: [
+      `You have ${Number(member.points).toLocaleString("en-US")} points, worth ${rewardsMoney(value, info.currencyCode)} in store credit.`,
+      `They expire on ${day}. Any order or bid before then keeps them, or cash them in for store credit now.`,
+    ],
+  });
+}

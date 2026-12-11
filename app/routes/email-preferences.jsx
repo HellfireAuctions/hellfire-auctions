@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Form, useActionData, useLoaderData } from "react-router";
 import { getPrefs, readPrefsToken, savePrefs } from "../prefs.server";
+import { rewardsAllowed } from "../rewards-shopify.server";
 
 export const meta = () => [
   { title: "Email preferences | Hellfire Auctions" },
@@ -134,7 +135,7 @@ export const loader = async ({ request }) => {
   const lang = pickLang(request);
   const who = readPrefsToken(token);
   if (!who) return { valid: false, lang };
-  return { valid: true, lang, shop: who.shop, token, prefs: await getPrefs(who.shop, who.customerId) };
+  return { valid: true, lang, shop: who.shop, token, prefs: await getPrefs(who.shop, who.customerId), showRewards: rewardsAllowed(who.shop) };
 };
 
 export const action = async ({ request }) => {
@@ -144,7 +145,7 @@ export const action = async ({ request }) => {
   const form = await request.formData();
   // One-click unsubscribe, sent by mail providers as "List-Unsubscribe=One-Click": keep only the necessary emails.
   if (form.get("List-Unsubscribe")) {
-    await savePrefs(who.shop, who.customerId, { outbid: false, reminders: false, results: false, essentialOnly: true });
+    await savePrefs(who.shop, who.customerId, { outbid: false, reminders: false, results: false, rewards: false, essentialOnly: true });
     return new Response("Unsubscribed", { status: 200 });
   }
   const essentialOnly = form.get("essentialOnly") === "on";
@@ -158,6 +159,7 @@ export const action = async ({ request }) => {
           outbid: form.get("outbid") === "on",
           reminders: form.get("reminders") === "on",
           results: form.get("results") === "on",
+          rewards: form.get("rewards") === "on",
           essentialOnly: false,
         },
   );
@@ -222,10 +224,18 @@ export default function EmailPreferences() {
             <input type="checkbox" name="reminders" defaultChecked={prefs.reminders} disabled={essential} style={{ marginTop: 4 }} />
             <span><strong>{t("Reminders")}</strong><br />{t("\"1 hour left\" on auctions I bid on, and \"starting\" or \"ending soon\" on auctions I'm watching.")}</span>
           </label>
-          <label style={{ ...S.row, borderBottom: 0 }}>
+          <label style={data.showRewards ? S.row : { ...S.row, borderBottom: 0 }}>
             <input type="checkbox" name="results" defaultChecked={prefs.results} disabled={essential} style={{ marginTop: 4 }} />
             <span><strong>{t("Results")}</strong><br />{t("When an auction ends and I didn't win, or the reserve wasn't met.")}</span>
           </label>
+          {data.showRewards ? (
+            <label style={{ ...S.row, borderBottom: 0 }}>
+              <input type="checkbox" name="rewards" defaultChecked={prefs.rewards} disabled={essential} style={{ marginTop: 4 }} />
+              <span><strong>{t("Rewards")}</strong><br />{t("When I reach a new rewards tier, or my points are about to expire.")}</span>
+            </label>
+          ) : (
+            <input type="hidden" name="rewards" value={prefs.rewards ? "on" : ""} />
+          )}
         </div>
 
         <div style={{ marginTop: 16 }}>

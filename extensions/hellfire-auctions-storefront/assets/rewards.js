@@ -149,10 +149,12 @@
           '<a class="go" style="text-align:center;text-decoration:none;display:block" href="/account/login">Sign in or create an account</a>';
       } else {
         var t = data.tier, nx = data.next;
-        var pct = nx ? Math.max(4, Math.min(100, 100 - (data.toNext / Math.max(1, nx.minPoints - t.minPoints)) * 100)) : 100;
+        // Tiers go by money spent: the bar shows how far into this tier's dollars the shopper is.
+        var lo = t.minSpend != null ? t.minSpend : t.minPoints, hi = nx ? (nx.minSpend != null ? nx.minSpend : nx.minPoints) : 0;
+        var pct = nx ? Math.max(4, Math.min(100, 100 - (data.toNext / Math.max(1, hi - lo)) * 100)) : 100;
         h += '<div><div class="muted">Your rewards</div><p class="h big">' + n(data.points) + ' <span class="muted">points</span></p>' +
           '<div class="muted">Worth ' + esc(money(data.value)) + " in store credit</div></div>" +
-          '<div><div class="row"><span><b>' + esc(t.name) + "</b></span><span class=\"muted\">" + (nx ? n(data.toNext) + " to " + esc(nx.name) : "Top tier") + "</span></div>" +
+          '<div><div class="row"><span><b>' + esc(t.name) + "</b></span><span class=\"muted\">" + (nx ? esc(money(data.toNext).replace(/\.00$/, "")) + " more to " + esc(nx.name) : "Top tier") + "</span></div>" +
           '<div class="bar"><i style="width:' + pct + '%"></i></div>' + (t.perk ? '<div class="muted">' + esc(t.perk) + "</div>" : "") + "</div>";
         if (data.earn.streak) {
           h += '<div class="card"><div class="row"><span>Bid streak</span><b>' + data.streak.weeks + " / " + data.streak.goal + " weeks</b></div></div>";

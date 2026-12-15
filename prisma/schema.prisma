@@ -280,7 +280,8 @@ model RewardsMember {
   name           String?
   email          String?
   points         Int       @default(0) // spendable balance
-  lifetimePoints Int       @default(0) // decides the tier
+  lifetimePoints Int       @default(0) // all points ever earned (history only)
+  lifetimeSpend  Float     @default(0) // money spent on goods over time: decides the tier
   tier           String?
   streakWeeks    Int       @default(0)
   lastBidWeek    String?   // ISO week of the last bid, e.g. 2026-W49

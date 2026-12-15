@@ -160,3 +160,27 @@ test("refunds count whether paid back to the card or as store credit", () => {
   assert.equal(refundedAmount({ transactions: [{ kind: "refund", status: "failure", amount: "9" }] }), 0);
   assert.equal(refundedAmount({}), 0);
 });
+
+import { spendCalculator } from "../app/rewards-core.js";
+
+test("tiers go by money spent; old point-based tiers read as dollars", () => {
+  const tiers = [{ name: "Plankton", minSpend: 0 }, { name: "Starfish", minSpend: 7500, multiplier: 1.25 }, { name: "Shark", minSpend: 15000, multiplier: 1.5 }];
+  assert.equal(tierFor(7499.99, tiers).tier.name, "Plankton");
+  assert.equal(tierFor(7500, tiers).tier.name, "Starfish");
+  assert.equal(tierFor(7000, tiers).toNext, 500);
+  assert.equal(tierFor(20000, tiers).next, null);
+  assert.equal(normalizeTiers([{ name: "Old", minPoints: 0 }, { name: "Older", minPoints: 1000 }])[1].minSpend, 1000);
+});
+
+test("calculator: what a big spender has earned from orders", () => {
+  const program = {
+    pointsPerDollar: 1, pointsPerCredit: 100,
+    tiers: [{ name: "Plankton", minSpend: 0 }, { name: "Starfish", minSpend: 7500, multiplier: 1.25 }, { name: "Shark", minSpend: 15000, multiplier: 1.5 }],
+  };
+  const at15k = spendCalculator(15000, program);
+  assert.equal(at15k.points, 16875); // $7,500 at 1x + $7,500 at 1.25x
+  assert.equal(at15k.value, 168.75);
+  assert.equal(at15k.tier.name, "Shark");
+  assert.equal(spendCalculator(20000, program).points, 16875 + 7500); // then 1.5x
+  assert.equal(spendCalculator(0, program).points, 0);
+});

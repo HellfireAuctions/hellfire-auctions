@@ -36,9 +36,10 @@ function isDuplicate(e) {
  * Add or remove points once for one event. Returns { applied: false } when that event was already counted.
  * Earned points also count toward the tier; spent or taken-back points only lower the balance.
  */
-export async function applyPoints(shop, customer, { delta, kind, refId, note, amount = null, orderId = null }) {
+export async function applyPoints(shop, customer, { delta, kind, refId, note, amount = null, orderId = null, spend = 0 }) {
   delta = Math.trunc(delta);
-  if (!delta) return { applied: false, reason: "zero" };
+  spend = Number(spend) || 0; // money spent (+ for a paid order, - for a refund): this is what moves tiers
+  if (!delta && !spend) return { applied: false, reason: "zero" };
   const customerId = gid(customer.id);
   try {
     return await prisma.$transaction(async (tx) => {
@@ -58,11 +59,12 @@ export async function applyPoints(shop, customer, { delta, kind, refId, note, am
       const takesBack = kind === "refund" || kind === "referral-undo";
       const lifetime = member.lifetimePoints + (delta > 0 && kind !== "adjust" ? delta : 0) + (takesBack ? delta : 0);
       const program = await tx.rewardsProgram.findUnique({ where: { shop } });
-      const { tier } = tierFor(Math.max(0, lifetime), program?.tiers);
-      const reached = delta > 0 ? tierReached(member.lifetimePoints, lifetime, program?.tiers) : null;
+      const spent = Math.max(0, Math.round(((member.lifetimeSpend || 0) + spend) * 100) / 100);
+      const { tier } = tierFor(spent, program?.tiers);
+      const reached = spend > 0 ? tierReached(member.lifetimeSpend || 0, spent, program?.tiers) : null;
       const updated = await tx.rewardsMember.update({
         where: { id: member.id },
-        data: { points, lifetimePoints: Math.max(0, lifetime), tier: tier.name, lastActivityAt: new Date() },
+        data: { points, lifetimePoints: Math.max(0, lifetime), lifetimeSpend: spent, tier: tier.name, lastActivityAt: new Date() },
       });
       return { applied: true, member: updated, reached };
     }, { hfQuiet: true }).then((r) => {
@@ -224,8 +226,8 @@ export async function onOrderPaid(shop, order, { storeCredit = 0 } = {}) {
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customer.id) } } });
   // Gift cards bought and money paid with store credit (cashed-in rewards) never earn points.
   const amount = earnableAmount(order, storeCredit);
-  const delta = pointsForOrder(amount, program, member?.lifetimePoints || 0);
-  const result = await applyPoints(shop, customer, { delta, kind: "order", refId: order.id, amount, note: `Order ${order.name || order.id}` });
+  const delta = pointsForOrder(amount, program, member?.lifetimeSpend || 0);
+  const result = await applyPoints(shop, customer, { delta, kind: "order", refId: order.id, amount, spend: amount, note: `Order ${order.name || order.id}` });
   await payReferral(shop, order, customer, amount, program).catch((e) => console.error("[REWARDS] referral", e?.message || e));
   await birthdayBonus(shop, customer, member, program).catch((e) => console.error("[REWARDS] birthday", e?.message || e));
   // Auction win bonus is paid when the win is PAID FOR (an unpaid win earns nothing). Every auction has its own product.
@@ -258,6 +260,7 @@ export async function onRefund(shop, refund) {
   const back = Math.min(left, pointsForRefund(refunded, earned.amount || refunded, earned.delta));
   const result = await applyPoints(shop, { id: earned.customerId }, {
     delta: -back, kind: "refund", refId: refund.id, orderId, amount: refunded, note: `Refund on order ${orderId}`,
+    spend: -Math.min(refunded, earned.amount || refunded), // refunded money no longer counts toward tiers
   });
   await undoReferralIfFullyRefunded(shop, earned, orderId).catch((e) => console.error("[REWARDS] referral undo", e?.message || e));
   return result;
@@ -340,7 +343,7 @@ async function readMemberView(shop, customerId) {
     }
   }
   const points = member?.points || 0;
-  const t = tierFor(member?.lifetimePoints || 0, program.tiers);
+  const t = tierFor(member?.lifetimeSpend || 0, program.tiers);
   const history = member
     ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: member.customerId, NOT: { delta: 0 } }, orderBy: { createdAt: "desc" }, take: 10 })
     : [];

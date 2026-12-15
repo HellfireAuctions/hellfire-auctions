@@ -1,10 +1,12 @@
 // Rewards (loyalty points): the pure rules. No database, no Shopify calls, so every rule is easy to test.
 // Universal: nothing here is specific to one store. Each store sets its own numbers and tier names.
 
+// Tiers are reached by MONEY SPENT on the store over time (goods only: after discounts, no tax, no shipping,
+// no gift cards, nothing paid with store credit; refunds come back off). Bonus points never move a tier.
 export const DEFAULT_TIERS = [
-  { name: "Bronze", minPoints: 0, multiplier: 1, perk: "Points on every order" },
-  { name: "Silver", minPoints: 1000, multiplier: 1.25, perk: "1.25x points" },
-  { name: "Gold", minPoints: 2000, multiplier: 1.5, perk: "1.5x points" },
+  { name: "Bronze", minSpend: 0, multiplier: 1, perk: "Points on every order" },
+  { name: "Silver", minSpend: 1000, multiplier: 1.25, perk: "1.25x points" },
+  { name: "Gold", minSpend: 2000, multiplier: 1.5, perk: "1.5x points" },
 ];
 
 export const EARN_KINDS = ["order", "win", "streak", "referral", "referral-friend", "signup", "birthday", "review", "adjust"];
@@ -20,19 +22,28 @@ function asInt(v, fallback, min = 0, max = 1_000_000) {
   return Math.min(max, Math.max(min, n));
 }
 
-/** Clean, safe tiers: sorted, first tier always starts at 0, multipliers kept sane (0.1x to 5x). */
+/**
+ * Clean, safe tiers: sorted by money spent, first tier always starts at $0, multipliers kept sane (0.1x to 5x).
+ * Tiers saved before tiers went by money use their old "minPoints" as dollars (1 point per $1 was the rule then).
+ * minPoints is kept equal to minSpend so older storefront widgets keep drawing the progress bar.
+ */
 export function normalizeTiers(tiers) {
   const list = (Array.isArray(tiers) && tiers.length ? tiers : DEFAULT_TIERS)
     .filter((t) => t && String(t.name || "").trim())
     .slice(0, 8)
-    .map((t) => ({
-      name: String(t.name).trim().slice(0, 40),
-      minPoints: asInt(t.minPoints, 0),
-      multiplier: Math.min(5, Math.max(0.1, Number(t.multiplier) || 1)),
-      perk: String(t.perk || "").trim().slice(0, 120),
-    }))
-    .sort((a, b) => a.minPoints - b.minPoints);
-  if (!list.length) return DEFAULT_TIERS.map((t) => ({ ...t }));
+    .map((t) => {
+      const minSpend = asInt(t.minSpend ?? t.minPoints, 0, 0, 100_000_000);
+      return {
+        name: String(t.name).trim().slice(0, 40),
+        minSpend,
+        minPoints: minSpend,
+        multiplier: Math.min(5, Math.max(0.1, Number(t.multiplier) || 1)),
+        perk: String(t.perk || "").trim().slice(0, 120),
+      };
+    })
+    .sort((a, b) => a.minSpend - b.minSpend);
+  if (!list.length) return normalizeTiers(DEFAULT_TIERS);
+  list[0].minSpend = 0;
   list[0].minPoints = 0;
   return list;
 }
@@ -56,20 +67,39 @@ export function normalizeProgram(p = {}) {
   };
 }
 
-export function tierFor(lifetimePoints, tiers) {
+/** The tier for a member who has spent `lifetimeSpend` dollars, the next tier, and the dollars still to go. */
+export function tierFor(lifetimeSpend, tiers) {
+  const spent = Math.max(0, Number(lifetimeSpend) || 0);
   const list = normalizeTiers(tiers);
   let current = list[0];
-  for (const t of list) if (lifetimePoints >= t.minPoints) current = t;
-  const next = list.find((t) => t.minPoints > lifetimePoints) || null;
-  return { tier: current, next, toNext: next ? next.minPoints - lifetimePoints : 0 };
+  for (const t of list) if (spent >= t.minSpend) current = t;
+  const next = list.find((t) => t.minSpend > spent) || null;
+  return { tier: current, next, toNext: next ? Math.ceil((next.minSpend - spent) * 100) / 100 : 0 };
 }
 
 /** Points for a paid order. Whole dollars only (no points for cents), times the member's tier multiplier. */
-export function pointsForOrder(amount, program, lifetimePoints = 0) {
+export function pointsForOrder(amount, program, lifetimeSpend = 0) {
   const p = normalizeProgram(program);
   const dollars = Math.floor(Math.max(0, Number(amount) || 0));
-  const { tier } = tierFor(lifetimePoints, p.tiers);
+  const { tier } = tierFor(lifetimeSpend, p.tiers);
   return Math.floor(dollars * p.pointsPerDollar * tier.multiplier);
+}
+
+/**
+ * Calculator for store owners: what a customer who has spent `spend` dollars has earned from orders alone
+ * (each dollar at the multiplier of the tier they were in when they spent it), and what it's worth.
+ */
+export function spendCalculator(spend, program) {
+  const p = normalizeProgram(program);
+  const total = Math.max(0, Math.floor(Number(spend) || 0));
+  let points = 0;
+  p.tiers.forEach((t, i) => {
+    const end = i + 1 < p.tiers.length ? p.tiers[i + 1].minSpend : Infinity;
+    const inTier = Math.max(0, Math.min(total, end) - t.minSpend);
+    points += inTier * p.pointsPerDollar * t.multiplier;
+  });
+  points = Math.floor(points);
+  return { spend: total, points, value: pointsValue(points, p), tier: tierFor(total, p.tiers).tier };
 }
 
 /**

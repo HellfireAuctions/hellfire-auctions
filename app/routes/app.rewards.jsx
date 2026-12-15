@@ -3,7 +3,7 @@ import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "re
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { getProgram, saveProgram } from "../rewards.server";
-import { normalizeTiers, tierFor } from "../rewards-core";
+import { normalizeTiers, tierFor, spendCalculator } from "../rewards-core";
 import { REWARDS_SCOPES, rewardsAllowed, subscribeRewards, unsubscribeRewards } from "../rewards-shopify.server";
 
 const MAX_TIERS = 8;
@@ -30,15 +30,15 @@ export const loader = async ({ request }) => {
   const [program, granted, members] = await Promise.all([
     getProgram(shop),
     grantedScopes(admin).catch(() => []),
-    prisma.rewardsMember.findMany({ where: { shop }, orderBy: { lifetimePoints: "desc" }, take: 10,
-      select: { name: true, email: true, points: true, lifetimePoints: true, tier: true } }),
+    prisma.rewardsMember.findMany({ where: { shop }, orderBy: { lifetimeSpend: "desc" }, take: 10,
+      select: { name: true, email: true, points: true, lifetimePoints: true, lifetimeSpend: true, tier: true } }),
   ]);
   const memberCount = await prisma.rewardsMember.count({ where: { shop } });
   // Dollars cashed in, as they were at the time (older entries without a saved amount use the current rate).
   const redeems = await prisma.rewardsLedger.findMany({ where: { shop, kind: "redeem" }, select: { delta: true, amount: true } }).catch(() => []);
   const redeemedDollars = Math.floor(redeems.reduce((s, r) => s + (r.amount ?? Math.abs(r.delta) / program.pointsPerCredit), 0));
   // Tier names can be renamed at any time, so show each member's tier from the current tiers, not the stored name.
-  const shown = members.map((m) => ({ ...m, tier: tierFor(m.lifetimePoints, program.tiers).tier.name }));
+  const shown = members.map((m) => ({ ...m, tier: tierFor(m.lifetimeSpend, program.tiers).tier.name }));
   return {
     program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
     redeemedDollars,
@@ -72,7 +72,7 @@ export const action = async ({ request }) => {
     const num = (k) => form.get(k);
     const keys = String(form.get("tierKeys") || "").split(",").filter((k) => /^\d+$/.test(k)).slice(0, MAX_TIERS);
     const tiers = keys.map((i) => ({
-      name: form.get(`tier${i}Name`), minPoints: form.get(`tier${i}Min`),
+      name: form.get(`tier${i}Name`), minSpend: form.get(`tier${i}Min`),
       multiplier: form.get(`tier${i}Mult`), perk: form.get(`tier${i}Perk`),
     })).filter((t) => String(t.name || "").trim());
     await saveProgram(shop, {
@@ -133,13 +133,17 @@ export default function Rewards() {
   function addTier() {
     if (rows.length >= MAX_TIERS) return;
     const last = rows[rows.length - 1];
-    setRows([...rows, { key: nextKey, name: "", minPoints: (Number(last?.minPoints) || 0) + 1000, multiplier: 1, perk: "" }]);
+    setRows([...rows, { key: nextKey, name: "", minSpend: (Number(last?.minSpend) || 0) + 5000, multiplier: 1, perk: "" }]);
     setNextKey(nextKey + 1);
   }
   function removeTier(key) {
     if (rows.length <= 1) return;
     setRows(rows.filter((r) => r.key !== key));
   }
+
+  // Calculator: starts at the top tier's level so the owner sees the most important number first.
+  const [calcSpend, setCalcSpend] = useState(() => program.tiers[program.tiers.length - 1]?.minSpend || 1000);
+  const calc = spendCalculator(calcSpend, program);
 
   return (
     <s-page heading="Rewards (beta)">
@@ -195,8 +199,9 @@ export default function Rewards() {
 
           <s-heading>Tiers</s-heading>
           <s-paragraph>
-            Name them anything and use as many as you like (1 to {MAX_TIERS}). A tier is reached by points earned over
-            time (cashing in never lowers it). The first tier is where everyone starts.
+            Name them anything and use as many as you like (1 to {MAX_TIERS}). A tier is reached by money spent in your
+            store over time: products only, after discounts (no tax, shipping or gift cards; refunds come back off).
+            Bonus points and cashing in never change a tier. The first tier is where everyone starts.
           </s-paragraph>
           <input type="hidden" name="tierKeys" value={rows.map((r) => r.key).join(",")} />
           {rows.map((r, i) => (
@@ -206,10 +211,10 @@ export default function Rewards() {
                 {i === 0 ? (
                   <>
                     <input type="hidden" name={`tier${r.key}Min`} value="0" />
-                    <s-number-field label="Starts at points" value="0" disabled details="Everyone starts here" />
+                    <s-number-field label="Starts at ($ spent)" value="0" disabled details="Everyone starts here" />
                   </>
                 ) : (
-                  <s-number-field label="Starts at points" name={`tier${r.key}Min`} min="1" value={String(r.minPoints ?? "")} />
+                  <s-number-field label="Starts at ($ spent)" name={`tier${r.key}Min`} min="1" prefix="$" value={String(r.minSpend ?? "")} />
                 )}
                 <s-number-field label="Points multiplier" name={`tier${r.key}Mult`} min="0.1" max="5" step="0.05" value={String(r.multiplier ?? 1)} details="1.5 = 50% more points" />
               </div>
@@ -226,16 +231,51 @@ export default function Rewards() {
         </Form>
       </s-section>
 
+      <s-section heading="Calculator">
+        <s-paragraph>
+          What a customer earns from orders alone (bonuses not included), using your saved settings. Change a setting,
+          save, and check again.
+        </s-paragraph>
+        <div style={{ display: "grid", gap: 12, maxWidth: 720 }}>
+          <div style={{ maxWidth: 260 }}>
+            <s-number-field label="If a customer spends ($)" min="0" prefix="$" value={String(calcSpend)}
+              onInput={(e) => setCalcSpend(e.target.value)} onChange={(e) => setCalcSpend(e.target.value)} />
+          </div>
+          <div style={box}>
+            <s-paragraph>
+              They reach <strong>{calc.tier.name}</strong>, earn <strong>{calc.points.toLocaleString()} points</strong>, worth{" "}
+              <strong>${calc.value.toFixed(2)}</strong> in store credit ({calc.spend > 0 ? ((calc.value / calc.spend) * 100).toFixed(2) : "0.00"}% back).
+            </s-paragraph>
+          </div>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+            <thead><tr>{["Tier", "Reached at", "Points earned by then", "Worth"].map((h) => (
+              <th key={h} style={{ textAlign: "left", padding: "8px 6px", borderBottom: "1px solid #e3e3e3" }}>{h}</th>))}</tr></thead>
+            <tbody>{program.tiers.map((t) => {
+              const at = spendCalculator(t.minSpend, program);
+              return (
+                <tr key={t.name}>
+                  <td style={{ padding: "8px 6px" }}>{t.name} ({t.multiplier}x)</td>
+                  <td style={{ padding: "8px 6px" }}>${t.minSpend.toLocaleString()} spent</td>
+                  <td style={{ padding: "8px 6px" }}>{at.points.toLocaleString()}</td>
+                  <td style={{ padding: "8px 6px" }}>${at.value.toFixed(2)}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      </s-section>
+
       {members.length ? (
         <s-section heading="Top members">
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
-              <thead><tr>{["Customer", "Tier", "Points now", "Earned all time"].map((h) => (
+              <thead><tr>{["Customer", "Tier", "Spent all time", "Points now", "Earned all time"].map((h) => (
                 <th key={h} style={{ textAlign: "left", padding: "8px 6px", borderBottom: "1px solid #e3e3e3" }}>{h}</th>))}</tr></thead>
               <tbody>{members.map((m, i) => (
                 <tr key={i}>
                   <td style={{ padding: "8px 6px" }}>{m.name || m.email || "Customer"}</td>
                   <td style={{ padding: "8px 6px" }}>{m.tier}</td>
+                  <td style={{ padding: "8px 6px" }}>${Number(m.lifetimeSpend || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
                   <td style={{ padding: "8px 6px" }}>{m.points.toLocaleString()}</td>
                   <td style={{ padding: "8px 6px" }}>{m.lifetimePoints.toLocaleString()}</td>
                 </tr>))}</tbody>

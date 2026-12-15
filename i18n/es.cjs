@@ -134,6 +134,8 @@ module.exports = [
   ["Results", "Resultados"],
   ["When an auction ends and I didn't win, or the reserve wasn't met.", "Cuando una subasta termina y no gané, o no se alcanzó la reserva."],
   ["Save my choices", "Guardar mis preferencias"],
+  ["Rewards", "Recompensas"],
+  ["When I reach a new rewards tier, or my points are about to expire.", "Cuando alcanzo un nuevo nivel de recompensas, o mis puntos están por vencer."],
   ["Emails about an auction you won, your invoice and payment reminders always arrive, because they're about a purchase you've committed to.", "Los emails sobre una subasta que ganaste, tu factura y los recordatorios de pago siempre llegan, porque tratan de una compra a la que te has comprometido."],
   ["You've been outbid on {title}", "Te han superado en {title}"],
   ["You've been outbid!", "¡Te han superado!"],

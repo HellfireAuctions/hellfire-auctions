@@ -207,4 +207,6 @@ module.exports = [
   ["No live auctions right now.", "Nessuna asta in corso al momento."],
   ["View all auctions", "Vedi tutte le aste"],
   ["Close", "Chiudi"],
+  ["Rewards", "Premi"],
+  ["When I reach a new rewards tier, or my points are about to expire.", "Quando raggiungo un nuovo livello premi, o i miei punti stanno per scadere."],
 ];

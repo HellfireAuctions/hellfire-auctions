@@ -240,8 +240,16 @@
       ? (d.earn.win ? "Win this and earn +" + n(d.earn.win) + " bonus points, plus points on what you pay" : "")
       : (pts > 0 ? "Earn " + n(pts) + " reward points with this" : "");
     if (!text) return;
-    var anchor = isAuction ? document.getElementById("hellfire-auction-root")
-      : document.querySelector('main form[action*="/cart/add"], form[action*="/cart/add"]');
+    // The real product form: visible and with an Add to cart button (themes also hide helper forms, e.g. payment terms).
+    function productForm() {
+      var forms = document.querySelectorAll('form[action*="/cart/add"]');
+      for (var i = 0; i < forms.length; i++) {
+        var f = forms[i], r = f.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && f.querySelector('[type=submit],[name=add],button')) return f;
+      }
+      return null;
+    }
+    var anchor = isAuction ? document.getElementById("hellfire-auction-root") : productForm();
     if (!anchor || !anchor.parentNode) return;
     var el = document.createElement("p");
     el.id = "hellfire-earn-hint";

@@ -184,3 +184,14 @@ test("calculator: what a big spender has earned from orders", () => {
   assert.equal(spendCalculator(20000, program).points, 16875 + 7500); // then 1.5x
   assert.equal(spendCalculator(0, program).points, 0);
 });
+
+import { shareKey } from "../app/rewards-core.js";
+
+test("share points: 5 by default, at most once a day", () => {
+  assert.equal(normalizeProgram({}).shareBonus, 5);
+  const a = shareKey("gid://shopify/Customer/1", new Date("2026-12-15T09:00:00Z"));
+  const b = shareKey("gid://shopify/Customer/1", new Date("2026-12-15T23:59:00Z"));
+  const c = shareKey("gid://shopify/Customer/1", new Date("2026-12-16T00:01:00Z"));
+  assert.equal(a, b); // same day: same key, so the second share pays nothing
+  assert.notEqual(a, c); // next day: pays again
+});

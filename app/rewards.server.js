@@ -3,7 +3,7 @@
 import prisma from "./db.server.js";
 import {
   normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak, earnableAmount,
-  tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue, refundedAmount,
+  tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue, refundedAmount, shareKey,
 } from "./rewards-core.js";
 
 // Emails are loaded only when one is actually sent (keeps this file light and free of import loops).
@@ -174,6 +174,20 @@ async function referralCodeFor(shop, member) {
     }
   }
   return null;
+}
+
+/**
+ * The customer shared the store (Facebook, or the phone's share menu: Instagram, TikTok, texts...). Social apps don't
+ * tell us whether a post really went up, so this pays on the share itself, small and at most once a day.
+ */
+export async function claimShare(shop, customerId, now = new Date()) {
+  const program = await activeProgram(shop);
+  if (!program) return { ok: false, error: "Rewards are off for this store." };
+  if (!program.shareBonus) return { ok: false, error: "Sharing doesn't earn points here." };
+  const id = gid(customerId);
+  const r = await applyPoints(shop, { id }, { delta: program.shareBonus, kind: "share", refId: shareKey(id, now), note: "Shared the store" });
+  if (!r.applied) return { ok: false, already: true, error: "You've already earned today's share points. Come back tomorrow!" };
+  return { ok: true, points: r.member.points, earned: program.shareBonus };
 }
 
 /** Saved once by the customer. Changing it later isn't allowed (so it can't be moved to collect twice). */
@@ -357,7 +371,7 @@ async function readMemberView(shop, customerId) {
     earn: {
       perDollar: program.pointsPerDollar, win: program.winBonus, streak: program.streakBonus,
       referral: program.referralBonus, friend: program.friendBonus, signup: program.signupBonus,
-      birthday: program.birthdayBonus, review: program.reviewBonus,
+      birthday: program.birthdayBonus, share: program.shareBonus, review: program.reviewBonus,
     },
     multiplier: t.tier.multiplier,
     referral: member?.referralCode ? { code: member.referralCode, bonus: program.referralBonus, friend: program.friendBonus } : null,

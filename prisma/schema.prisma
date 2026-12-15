@@ -265,6 +265,7 @@ model RewardsProgram {
   friendBonus     Int      @default(100) // to the friend who used a share link, on their first paid order
   signupBonus     Int      @default(50)  // welcome bonus, once per customer
   birthdayBonus   Int      @default(100) // once a year, in the birthday month
+  shareBonus      Int      @default(5)   // sharing the store on social media, once a day
   reviewBonus     Int      @default(25)
   expiryMonths    Int      @default(12) // 0 = never
   tiers           Json?    // [{name, minPoints, multiplier, perk}]

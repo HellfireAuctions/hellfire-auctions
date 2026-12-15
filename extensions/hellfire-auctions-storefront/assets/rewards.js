@@ -133,6 +133,7 @@
     if (e.streak) out.push(["+" + n(e.streak), "Bid " + d.streak.goal + " weeks in a row"]);
     if (e.referral) out.push(["+" + n(e.referral), "Refer a friend (their first order)"]);
     if (e.birthday) out.push(["+" + n(e.birthday), "Your birthday"]);
+    if (e.share) out.push(["+" + n(e.share), "Share us (once a day)"]);
     return out.map(function (x) { return '<div class="row"><span>' + esc(x[1]) + "</span><b>" + esc(x[0]) + "</b></div>"; }).join("");
   }
 
@@ -171,6 +172,13 @@
             (data.referral.bonus ? ", you get " + n(data.referral.bonus) + "." : ".") + "</div>" +
             '<input class="opt" readonly value="' + esc(link) + '" aria-label="Your referral link" style="width:100%;font-size:13px">' +
             '<button class="go" data-act="copy" data-link="' + esc(link) + '">Copy my link</button></div>';
+        }
+        if (data.earn.share) {
+          var canShare = !!navigator.share;
+          h += '<div class="card"><p class="h" style="font-size:16px">Share us, get ' + n(data.earn.share) + " points</p>" +
+            '<div class="muted">Share the store on Instagram, TikTok, Facebook or by text. Once a day. If a friend buys through it, you get the referral bonus too.</div>' +
+            '<button class="go" data-act="share" data-via="' + (canShare ? "native" : "facebook") + '">' + (canShare ? "Share" : "Share on Facebook") + "</button>" +
+            '<div class="muted" id="smsg" role="status"></div></div>';
         }
         if (data.birthday && !data.birthday.saved && data.birthday.bonus) {
           var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -215,6 +223,29 @@
     var done = function () { btn.textContent = "Copied!"; setTimeout(function () { btn.textContent = "Copy my link"; }, 2000); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { btn.textContent = link; });
     else btn.textContent = link;
+  }
+
+  // Share the store (their referral link, so a friend's first order pays them too), then claim the share points.
+  // Phones: the share menu (Instagram, TikTok, Facebook, texts). Computers: Facebook's share window.
+  function shareStore(btn) {
+    var root0 = (window.Shopify && Shopify.routes && Shopify.routes.root) || "/";
+    var url = location.origin + root0 + (data.referral && data.referral.code ? "?hfref=" + data.referral.code : "");
+    var title = document.title.split(/[–|-]/).pop().trim() || "Check out this store";
+    var claim = function () {
+      var msg = root.getElementById("smsg");
+      fetch(ENDPOINT, { method: "POST", credentials: "same-origin", body: new URLSearchParams({ intent: "share" }), headers: { Accept: "application/json" } })
+        .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+        .then(function (r) {
+          if (r && r.ok) return load(true).then(function (d) { if (d) data = d; render(); var m = root.getElementById("smsg"); if (m) m.textContent = "+" + n(r.earned) + " points. Thanks for sharing!"; });
+          if (msg) msg.textContent = (r && r.error) || "Thanks for sharing!";
+        });
+    };
+    if (btn.getAttribute("data-via") === "native" && navigator.share) {
+      navigator.share({ title: title, text: "Check out " + title, url: url }).then(claim, function () { /* closed without sharing */ });
+    } else {
+      var w = window.open("https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(url), "hf_share", "width=600,height=520");
+      if (w) claim();
+    }
   }
 
   function saveBirthday(btn) {
@@ -274,6 +305,7 @@
       else if (a === "redeem") redeem(Number(t.getAttribute("data-d")), t);
       else if (a === "copy") copyLink(t);
       else if (a === "birthday") saveBirthday(t);
+      else if (a === "share") shareStore(t);
     });
     document.addEventListener("keydown", function (e) { if (open && e.key === "Escape") { open = false; render(); } });
     document.body.appendChild(host);

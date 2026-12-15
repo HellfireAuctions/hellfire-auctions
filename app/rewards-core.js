@@ -9,7 +9,12 @@ export const DEFAULT_TIERS = [
   { name: "Gold", minSpend: 2000, multiplier: 1.5, perk: "1.5x points" },
 ];
 
-export const EARN_KINDS = ["order", "win", "streak", "referral", "referral-friend", "signup", "birthday", "review", "adjust"];
+export const EARN_KINDS = ["order", "win", "streak", "referral", "referral-friend", "signup", "birthday", "share", "review", "adjust"];
+
+/** Share points are paid at most once per customer per day (UTC). This is the ledger key that enforces it. */
+export function shareKey(customerId, now = new Date()) {
+  return `${customerId}:${now.toISOString().slice(0, 10)}`;
+}
 
 /** A friend's referred order must be at least this much (after gift cards and store credit) to pay referral points. */
 export const REFERRAL_MIN_ORDER = 10;
@@ -61,6 +66,7 @@ export function normalizeProgram(p = {}) {
     friendBonus: asInt(p.friendBonus, 100),
     signupBonus: asInt(p.signupBonus, 50),
     birthdayBonus: asInt(p.birthdayBonus, 100),
+    shareBonus: asInt(p.shareBonus, 5),
     reviewBonus: asInt(p.reviewBonus, 25),
     expiryMonths: asInt(p.expiryMonths, 12, 0, 120),
     tiers: normalizeTiers(p.tiers),

@@ -81,7 +81,7 @@ export const action = async ({ request }) => {
       winBonus: num("winBonus"), streakBonus: num("streakBonus"), streakWeeks: num("streakWeeks"),
       expiryMonths: num("expiryMonths"), tiers: normalizeTiers(tiers),
       signupBonus: num("signupBonus"), birthdayBonus: num("birthdayBonus"),
-      referralBonus: num("referralBonus"), friendBonus: num("friendBonus"),
+      referralBonus: num("referralBonus"), friendBonus: num("friendBonus"), shareBonus: num("shareBonus"),
     });
     return { message: "Saved." };
   }
@@ -195,6 +195,7 @@ export default function Rewards() {
             <s-number-field label="Birthday bonus (once a year)" name="birthdayBonus" min="0" value={String(program.birthdayBonus)} details="Customers save their birthday in the Rewards panel" />
             <s-number-field label="Referral: points for the member who shared" name="referralBonus" min="0" value={String(program.referralBonus)} details="Paid when the friend's first order is paid" />
             <s-number-field label="Referral: points for the friend" name="friendBonus" min="0" value={String(program.friendBonus)} details="On their first order ($10 or more)" />
+            <s-number-field label="Share on social media (once a day)" name="shareBonus" min="0" value={String(program.shareBonus)} details="Facebook, Instagram, TikTok, texts. 0 turns it off" />
           </div>
 
           <s-heading>Tiers</s-heading>

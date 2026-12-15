@@ -85,6 +85,19 @@ export function earnableAmount(order, storeCredit = 0) {
   return Math.max(0, Math.round((subtotal - giftCards - Math.max(0, Number(storeCredit) || 0)) * 100) / 100);
 }
 
+/**
+ * How much money a refund gave back, however it was paid out (card or store credit). Uses the refunded items;
+ * a refund typed in as an amount (no items) falls back to the refund's money movements.
+ */
+export function refundedAmount(refund) {
+  const items = (refund?.refund_line_items || []).reduce((s, li) => s + (Number(li.subtotal) || 0), 0);
+  if (items > 0) return Math.round(items * 100) / 100;
+  const moved = (refund?.transactions || [])
+    .filter((t) => t && (!t.kind || t.kind === "refund") && (!t.status || t.status === "success"))
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  return Math.round(Math.max(0, moved) * 100) / 100;
+}
+
 /** Points to take back for a refund: the same share of the order's points as the share of money refunded. */
 export function pointsForRefund(refunded, orderTotal, orderPoints) {
   const total = Number(orderTotal) || 0;

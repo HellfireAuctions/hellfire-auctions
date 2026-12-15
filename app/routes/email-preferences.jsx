@@ -32,6 +32,8 @@ const S = {
     "Results": "Resultados",
     "When an auction ends and I didn't win, or the reserve wasn't met.": "Cuando una subasta termina y no gané, o no se alcanzó la reserva.",
     "Save my choices": "Guardar mis preferencias",
+    "Rewards": "Recompensas",
+    "When I reach a new rewards tier, or my points are about to expire.": "Cuando alcanzo un nuevo nivel de recompensas, o mis puntos están por vencer.",
     "Emails about an auction you won, your invoice and payment reminders always arrive, because they're about a purchase you've committed to.": "Los emails sobre una subasta que ganaste, tu factura y los recordatorios de pago siempre llegan, porque tratan de una compra a la que te has comprometido."
   },
   "fr": {
@@ -49,6 +51,8 @@ const S = {
     "Results": "Résultats",
     "When an auction ends and I didn't win, or the reserve wasn't met.": "Quand une enchère se termine sans que je gagne, ou que le prix de réserve n’est pas atteint.",
     "Save my choices": "Enregistrer mes choix",
+    "Rewards": "Récompenses",
+    "When I reach a new rewards tier, or my points are about to expire.": "Quand j’atteins un nouveau niveau de récompenses, ou que mes points vont bientôt expirer.",
     "Emails about an auction you won, your invoice and payment reminders always arrive, because they're about a purchase you've committed to.": "Les e-mails concernant une enchère que vous avez remportée, votre facture et les rappels de paiement vous parviennent toujours, car ils concernent un achat auquel vous vous êtes engagé."
   },
   "de": {
@@ -66,6 +70,8 @@ const S = {
     "Results": "Ergebnisse",
     "When an auction ends and I didn't win, or the reserve wasn't met.": "Wenn eine Auktion endet und ich nicht gewonnen habe oder der Mindestpreis nicht erreicht wurde.",
     "Save my choices": "Meine Auswahl speichern",
+    "Rewards": "Prämien",
+    "When I reach a new rewards tier, or my points are about to expire.": "Wenn ich eine neue Prämienstufe erreiche oder meine Punkte bald verfallen.",
     "Emails about an auction you won, your invoice and payment reminders always arrive, because they're about a purchase you've committed to.": "E-Mails zu einer gewonnenen Auktion, Ihre Rechnung und Zahlungserinnerungen erhalten Sie immer, weil es um einen Kauf geht, zu dem Sie sich verpflichtet haben."
   },
   "pt": {
@@ -83,6 +89,8 @@ const S = {
     "Results": "Resultados",
     "When an auction ends and I didn't win, or the reserve wasn't met.": "Quando um leilão termina e eu não ganhei, ou o preço de reserva não foi atingido.",
     "Save my choices": "Salvar minhas escolhas",
+    "Rewards": "Recompensas",
+    "When I reach a new rewards tier, or my points are about to expire.": "Quando eu alcançar um novo nível de recompensas, ou meus pontos estiverem para expirar.",
     "Emails about an auction you won, your invoice and payment reminders always arrive, because they're about a purchase you've committed to.": "Os e-mails sobre um leilão que você ganhou, sua fatura e os lembretes de pagamento sempre chegam, porque tratam de uma compra com a qual você se comprometeu."
   },
   "it": {
@@ -100,6 +108,8 @@ const S = {
     "Results": "Risultati",
     "When an auction ends and I didn't win, or the reserve wasn't met.": "Quando un'asta termina e non ho vinto, o il prezzo di riserva non è stato raggiunto.",
     "Save my choices": "Salva le mie scelte",
+    "Rewards": "Premi",
+    "When I reach a new rewards tier, or my points are about to expire.": "Quando raggiungo un nuovo livello premi, o i miei punti stanno per scadere.",
     "Emails about an auction you won, your invoice and payment reminders always arrive, because they're about a purchase you've committed to.": "Le email su un'asta che hai vinto, la fattura e i solleciti di pagamento arrivano sempre, perché riguardano un acquisto a cui ti sei impegnato."
   },
   "nl": {
@@ -117,6 +127,8 @@ const S = {
     "Results": "Resultaten",
     "When an auction ends and I didn't win, or the reserve wasn't met.": "Wanneer een veiling afloopt en ik niet heb gewonnen, of de reserveprijs niet is bereikt.",
     "Save my choices": "Mijn keuzes opslaan",
+    "Rewards": "Beloningen",
+    "When I reach a new rewards tier, or my points are about to expire.": "Wanneer ik een nieuw beloningsniveau bereik, of mijn punten bijna verlopen.",
     "Emails about an auction you won, your invoice and payment reminders always arrive, because they're about a purchase you've committed to.": "E-mails over een gewonnen veiling, je factuur en betalingsherinneringen ontvang je altijd, omdat ze gaan over een aankoop waartoe je je hebt verplicht."
   }
 };/*END*/

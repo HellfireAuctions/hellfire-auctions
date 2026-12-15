@@ -3,7 +3,7 @@
 import prisma from "./db.server.js";
 import {
   normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak, earnableAmount,
-  tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue,
+  tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue, refundedAmount,
 } from "./rewards-core.js";
 
 // Emails are loaded only when one is actually sent (keeps this file light and free of import loops).
@@ -54,7 +54,9 @@ export async function applyPoints(shop, customer, { delta, kind, refId, note, am
         },
       });
       const points = Math.max(0, member.points + delta);
-      const lifetime = member.lifetimePoints + (delta > 0 && kind !== "adjust" ? delta : 0) + (kind === "refund" ? delta : 0);
+      // Taken-back points (refunds, refunded referrals) also come off the tier progress; spending doesn't.
+      const takesBack = kind === "refund" || kind === "referral-undo";
+      const lifetime = member.lifetimePoints + (delta > 0 && kind !== "adjust" ? delta : 0) + (takesBack ? delta : 0);
       const program = await tx.rewardsProgram.findUnique({ where: { shop } });
       const { tier } = tierFor(Math.max(0, lifetime), program?.tiers);
       const reached = delta > 0 ? tierReached(member.lifetimePoints, lifetime, program?.tiers) : null;
@@ -201,11 +203,12 @@ async function payReferral(shop, order, customer, amount, program) {
   }
   const friendKey = gid(customer.id);
   if (program.friendBonus) {
-    await applyPoints(shop, customer, { delta: program.friendBonus, kind: "referral-friend", refId: friendKey, note: "Referral bonus: welcome!" });
+    await applyPoints(shop, customer, { delta: program.friendBonus, kind: "referral-friend", refId: friendKey, orderId: order.id, note: "Referral bonus: welcome!" });
   }
   if (program.referralBonus) {
     await applyPoints(shop, { id: referrer.customerId }, {
-      delta: program.referralBonus, kind: "referral", refId: friendKey, note: `Referral: ${customer.name ? customer.name.split(" ")[0] : "a friend"} placed their first order`,
+      delta: program.referralBonus, kind: "referral", refId: friendKey, orderId: order.id,
+      note: `Referral: ${customer.name ? customer.name.split(" ")[0] : "a friend"} placed their first order`,
     });
   }
   return decision;
@@ -247,15 +250,30 @@ export async function onRefund(shop, refund) {
   if (!orderId) return { applied: false, reason: "no order" };
   const earned = await prisma.rewardsLedger.findUnique({ where: { shop_kind_refId: { shop, kind: "order", refId: String(orderId) } } });
   if (!earned) return { applied: false, reason: "order earned no points" };
-  const refunded = (refund.refund_line_items || []).reduce((s, li) => s + Number(li.subtotal || 0), 0);
+  const refunded = refundedAmount(refund); // to the card or as store credit: either way the points come off
   const before = await prisma.rewardsLedger.aggregate({
     where: { shop, kind: "refund", orderId: String(orderId) }, _sum: { delta: true },
   });
   const left = earned.delta + (before._sum.delta || 0); // points from this order not yet taken back
   const back = Math.min(left, pointsForRefund(refunded, earned.amount || refunded, earned.delta));
-  return applyPoints(shop, { id: earned.customerId }, {
+  const result = await applyPoints(shop, { id: earned.customerId }, {
     delta: -back, kind: "refund", refId: refund.id, orderId, amount: refunded, note: `Refund on order ${orderId}`,
   });
+  await undoReferralIfFullyRefunded(shop, earned, orderId).catch((e) => console.error("[REWARDS] referral undo", e?.message || e));
+  return result;
+}
+
+/** A referred friend's first order was refunded in full: the referral points it paid (to both people) come back off. */
+async function undoReferralIfFullyRefunded(shop, earned, orderId) {
+  const paid = await prisma.rewardsLedger.findMany({ where: { shop, orderId: String(orderId), kind: { in: ["referral", "referral-friend"] } } });
+  if (!paid.length) return;
+  const refunds = await prisma.rewardsLedger.aggregate({ where: { shop, kind: "refund", orderId: String(orderId) }, _sum: { amount: true } });
+  if ((refunds._sum.amount || 0) < (earned.amount || 0) - 0.01) return; // only a part was refunded
+  for (const p of paid) {
+    await applyPoints(shop, { id: p.customerId }, {
+      delta: -p.delta, kind: "referral-undo", refId: p.id, orderId, note: "Referral order was refunded",
+    });
+  }
 }
 
 /** An auction was won (called by the auction app itself). */

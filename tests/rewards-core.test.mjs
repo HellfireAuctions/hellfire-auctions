@@ -150,3 +150,13 @@ test("tier reached and product page preview", () => {
   assert.equal(earnPreview(49.99, { tiers }, 0), 49);
   assert.equal(earnPreview(49.99, { tiers }, 2000), 73); // Shark 1.5x
 });
+
+import { refundedAmount } from "../app/rewards-core.js";
+
+test("refunds count whether paid back to the card or as store credit", () => {
+  assert.equal(refundedAmount({ refund_line_items: [{ subtotal: "20.00" }, { subtotal: 5.5 }] }), 25.5);
+  // typed-in amount (no items): use the money that moved, e.g. a store credit refund
+  assert.equal(refundedAmount({ refund_line_items: [], transactions: [{ kind: "refund", status: "success", amount: "12.34", gateway: "shopify_store_credit" }] }), 12.34);
+  assert.equal(refundedAmount({ transactions: [{ kind: "refund", status: "failure", amount: "9" }] }), 0);
+  assert.equal(refundedAmount({}), 0);
+});

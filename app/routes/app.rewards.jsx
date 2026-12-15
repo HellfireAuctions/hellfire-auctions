@@ -247,21 +247,19 @@ export default function Rewards() {
               <strong>${calc.value.toFixed(2)}</strong> in store credit ({calc.spend > 0 ? ((calc.value / calc.spend) * 100).toFixed(2) : "0.00"}% back).
             </s-paragraph>
           </div>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
-            <thead><tr>{["Tier", "Reached at", "Points earned by then", "Worth"].map((h) => (
-              <th key={h} style={{ textAlign: "left", padding: "8px 6px", borderBottom: "1px solid #e3e3e3" }}>{h}</th>))}</tr></thead>
-            <tbody>{program.tiers.map((t) => {
+          <ol style={{ margin: 0, paddingLeft: 22, display: "grid", gap: 8, fontSize: 14 }}>
+            {program.tiers.map((t, i) => {
               const at = spendCalculator(t.minSpend, program);
+              const back = (p) => ((p.pointsPerDollar * t.multiplier * 100) / p.pointsPerCredit).toFixed(2).replace(/\.?0+$/, "");
               return (
-                <tr key={t.name}>
-                  <td style={{ padding: "8px 6px" }}>{t.name} ({t.multiplier}x)</td>
-                  <td style={{ padding: "8px 6px" }}>${t.minSpend.toLocaleString()} spent</td>
-                  <td style={{ padding: "8px 6px" }}>{at.points.toLocaleString()}</td>
-                  <td style={{ padding: "8px 6px" }}>${at.value.toFixed(2)}</td>
-                </tr>
+                <li key={t.name}>
+                  <strong>{t.name}</strong>: {i === 0 ? "where everyone starts" : `reached after $${t.minSpend.toLocaleString()} spent`}.
+                  {" "}Earns {back(program)}% back.
+                  {i > 0 ? ` By then a customer has collected about ${at.points.toLocaleString()} points ($${at.value.toFixed(2)}) along the way. Points never pay for a tier.` : ""}
+                </li>
               );
-            })}</tbody>
-          </table>
+            })}
+          </ol>
         </div>
       </s-section>
 

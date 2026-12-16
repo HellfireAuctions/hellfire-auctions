@@ -432,6 +432,8 @@ async function readMemberView(shop, customerId) {
     points,
     value: pointsValue(points, program),
     tier: t.tier, next: t.next, toNext: t.toNext,
+    // Shown to shoppers as points: what they'd earn from purchases to reach the next tier, at their current rate.
+    toNextPoints: t.next ? Math.ceil(t.toNext * program.pointsPerDollar * t.tier.multiplier) : 0,
     streak: { weeks: member?.streakWeeks || 0, goal: program.streakWeeks, bonus: program.streakBonus },
     earn: {
       perDollar: program.pointsPerDollar, win: program.winBonus, streak: program.streakBonus,

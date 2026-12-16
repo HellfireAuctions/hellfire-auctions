@@ -479,7 +479,11 @@ async function readMemberView(shop, customerId) {
     })(),
     // The owner's Hellfire Club (only on the store it's linked to): a "Join the Club" card on the rewards page.
     club: String(process.env.CLUB_SHOP || "onlyultrafrags.myshopify.com").toLowerCase() === shop.toLowerCase() && process.env.CLUB_SECRET
-      ? { url: process.env.CLUB_URL || "https://live.hellfirefrags.com/", multiplier: program.clubMultiplier || 2 }
+      ? {
+          url: process.env.CLUB_URL || "https://live.hellfirefrags.com/", multiplier: program.clubMultiplier || 2,
+          // The owner's own mascot, served by the app (not part of the theme extension other stores get).
+          mascot: `${String(process.env.SHOPIFY_APP_URL || "https://hellfire-auctions.onrender.com").replace(/\/$/, "")}/hellfire-mascot.webp`,
+        }
       : null,
     referral: member?.referralCode ? { code: member.referralCode, bonus: program.referralBonus, friend: program.friendBonus } : null,
     birthday: member ? { saved: Boolean(member.birthday), bonus: program.birthdayBonus } : null,

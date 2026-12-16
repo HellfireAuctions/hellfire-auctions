@@ -352,7 +352,7 @@
     if (!d.club || !d.club.url) return "";
     var x = String(d.club.multiplier || 2).replace(/\.0+$/, "");
     return '<a class="club' + (small ? " sm" : "") + '" href="' + esc(d.club.url) + '" target="_blank" rel="noopener">' +
-      (cfg.mascot ? '<img src="' + esc(cfg.mascot) + '" alt="" width="150" height="159" loading="lazy">' : "") +
+      (d.club.mascot ? '<img src="' + esc(d.club.mascot) + '" alt="" width="150" height="159" loading="lazy">' : "") +
       '<div class="ct"><div class="ey">Members only</div><p class="tt">Join The Hellfire Club</p><ul>' +
       "<li>Live coral deal drops you won't see anywhere else</li>" +
       "<li><b>" + x + "x points</b> on everything you buy in the Club</li>" +

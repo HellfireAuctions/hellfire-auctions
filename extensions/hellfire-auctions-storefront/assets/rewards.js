@@ -296,6 +296,9 @@
     look = readLook();
     host = document.createElement("div");
     host.id = "hellfire-rewards";
+    // Many themes (Dawn and its family) hide empty divs with "div:empty { display: none }". Our box looks empty to
+    // the theme because everything lives in its shadow DOM, so it's pinned visible here.
+    host.style.setProperty("display", "block", "important");
     root = host.attachShadow({ mode: "open" });
     root.addEventListener("click", function (e) {
       var t = e.target.closest("[data-act]"); if (!t) return;

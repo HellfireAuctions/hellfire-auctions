@@ -79,7 +79,7 @@
         body.appendChild(node("div", "hellfire-live__title", a.title));
         var bid = node("div", "hellfire-live__bid");
         bid.appendChild(document.createTextNode((a.bidCount ? T("Current bid") : T("Starting bid")) + " "));
-        bid.appendChild(node("strong", "", money(a.currentBid, currency)));
+        bid.appendChild(node("strong", "", (a.pointsOnly ? Math.round(Number(a.currentBid || 0)).toLocaleString() + " pts" : money(a.currentBid, currency))));
         body.appendChild(bid);
         var meta = node("div", "hellfire-live__meta");
         var time = node("span", "hellfire-live__time", left(Date.parse(a.endsAt) - now));

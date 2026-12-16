@@ -16,7 +16,7 @@ import { splitForCards, DAY_MS, ENDED_WINDOW_MS } from "../cards-split";
 const HANDLE_CACHE_MS = 60 * 60_000; // product handles almost never change; new products are looked up straight away
 const handleCache = new Map(); // shop -> { at, map: Map(productGid -> handle) }
 
-const CARD_SELECT = { id: true, productId: true, startingBid: true, currentBid: true, reservePrice: true, isTest: true, bidCount: true, startsAt: true, endsAt: true, createdAt: true };
+const CARD_SELECT = { id: true, productId: true, startingBid: true, currentBid: true, reservePrice: true, isTest: true, bidCount: true, startsAt: true, endsAt: true, createdAt: true, pointsOnly: true };
 
 function auctionState(auction, now) {
   if (now < auction.startsAt) return "UPCOMING";
@@ -157,6 +157,7 @@ export const loader = async ({ request }) => {
       handle: handles.get(a.productId),
       hasBids: a.bidCount > 0,
       amount: Number(a.bidCount > 0 ? a.currentBid : a.startingBid),
+      pointsOnly: Boolean(a.pointsOnly),
       bidCount: a.bidCount,
       startsAt: a.startsAt,
       endsAt: a.endsAt,

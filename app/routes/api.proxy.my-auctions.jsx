@@ -343,12 +343,12 @@ async function combineBanner(shop, auctions, customerId, money) {
   }
   const unpaid = wins.filter((w) => ["OPEN", "INVOICE_SENT"].includes(hit.statuses.get(w.winnerDraftOrderId)));
   if (!unpaid.length) return "";
-  const total = unpaid.reduce((s, w) => s + Number(w.currentBid || 0), 0);
+  const total = unpaid.reduce((s, w) => s + (w.pointsOnly ? 0 : Number(w.currentBid || 0)), 0);
   const drafts = new Set(unpaid.map((w) => w.winnerDraftOrderId));
   const box = "background:#fff8e1;border:2px solid #ffd60a;border-radius:12px;padding:14px 16px;margin:0 0 22px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between";
   const btn = "background:#ff3b30;color:#fff;font-weight:800;padding:11px 20px;border-radius:8px;border:0;text-decoration:none;cursor:pointer;font-size:15px";
   if (unpaid.length === 1) {
-    return `<div style="${box}"><div><strong>${T("You have an unpaid win")}</strong><br>${esc(unpaid[0].title)} &middot; ${money(unpaid[0].currentBid)}</div><a href="${esc(unpaid[0].winnerCheckoutUrl)}" style="${btn}">${T("Pay now")}</a></div>`;
+    return `<div style="${box}"><div><strong>${T("You have an unpaid win")}</strong><br>${esc(unpaid[0].title)} &middot; ${unpaid[0].pointsOnly ? Math.ceil(Number(unpaid[0].currentBid || 0)).toLocaleString("en-US") + " pts" : money(unpaid[0].currentBid)}</div><a href="${esc(unpaid[0].winnerCheckoutUrl)}" style="${btn}">${T("Pay now")}</a></div>`;
   }
   if (drafts.size === 1) {
     return `<div style="${box}"><div><strong>${T("Your {n} wins are on one invoice", { n: unpaid.length })}</strong><br>${T("{total} in total, one shipping charge", { total: money(total) })}</div><a href="${esc(unpaid[0].winnerCheckoutUrl)}" style="${btn}">${T("Pay now")}</a></div>`;
@@ -457,7 +457,7 @@ export const loader = async ({ request }) => {
         <div class="hellfire-card-badge" data-state="${stateKey}" data-hot="${hot}">
           <span class="hellfire-card-badge__top"><span class="hellfire-card-badge__state">${stateText}</span><span class="hellfire-card-badge__hot">${hot ? "\u{1F525} " + T("HOT") : ""}</span></span>
           <span class="hellfire-card-badge__mine" data-mine="${mine}">${mineText}</span>
-          <span class="hellfire-card-badge__line"><span class="hellfire-card-badge__amount-label">${amountLabel}</span> <strong class="hellfire-card-badge__amount">${money(amount)}</strong></span>
+          <span class="hellfire-card-badge__line"><span class="hellfire-card-badge__amount-label">${amountLabel}</span> <strong class="hellfire-card-badge__amount">${a.pointsOnly ? Math.ceil(Number(amount || 0)).toLocaleString("en-US") + " pts" : money(amount)}</strong></span>
           ${a.reservePrice != null ? `<span class="hellfire-card-badge__reserve" data-reserve="${reserveOk ? "yes" : "no"}">${reserveOk ? "\u2714 " + T("Reserve met") : T("Reserve not met")}</span>` : ""}
           <span class="hellfire-card-badge__meta">${bids}${timing}</span>
         </div>
@@ -479,7 +479,7 @@ export const loader = async ({ request }) => {
       const paidDate = new Date(paidAt.get(a.id));
       const dayIn = (lang) => paidDate.toLocaleDateString(lang, { month: "short", day: "numeric" });
       const when = P(dayIn("en-US"), { es: dayIn("es"), fr: dayIn("fr"), de: dayIn("de"), pt: dayIn("pt"), it: dayIn("it"), nl: dayIn("nl") });
-      return `<div style="border:1px solid #e3e3e3;border-radius:12px;overflow:hidden;background:#fff">${img}<div style="padding:10px 12px"><div style="font-weight:700">${esc(a.title)}</div><div style="color:#0f6b34;font-weight:700;margin-top:4px">&#10004; ${P("Paid", { es: "Pagado", fr: "Payé", de: "Bezahlt", pt: "Pago", it: "Pagato", nl: "Betaald" })} &middot; ${money(a.currentBid)}</div><div style="color:#616161;font-size:13px">${when}</div></div></div>`;
+      return `<div style="border:1px solid #e3e3e3;border-radius:12px;overflow:hidden;background:#fff">${img}<div style="padding:10px 12px"><div style="font-weight:700">${esc(a.title)}</div><div style="color:#0f6b34;font-weight:700;margin-top:4px">&#10004; ${P("Paid", { es: "Pagado", fr: "Payé", de: "Bezahlt", pt: "Pago", it: "Pagato", nl: "Betaald" })} &middot; ${a.pointsOnly ? Math.ceil(Number(a.currentBid || 0)).toLocaleString("en-US") + " pts" : money(a.currentBid)}</div><div style="color:#616161;font-size:13px">${when}</div></div></div>`;
     })
     .join("");
   const paidSection = paidCards

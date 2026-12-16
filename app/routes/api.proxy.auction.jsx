@@ -4,7 +4,36 @@ import { memo, memoDelete } from "../memo.server";
 import { cached } from "../live-cache.server";
 import { shopCurrency } from "../currency.server";
 import { notifyOutbid } from "../notifications.server";
-import { onBid } from "../rewards.server";
+import { onBid, auctionMember, pointsHeld, forgetViews } from "../rewards.server";
+import { auctionAccess, wholePoints } from "../rewards-core";
+
+const hasPerks = (a) => Boolean(a && (a.pointsOnly || a.minTierRank > 0 || a.earlyHours > 0));
+
+// What the shopper is told about member perks on this auction (members-only, early access, bid in points).
+function perksNotice(auction, member, access, available) {
+  if (!member) return auction.pointsOnly ? "This auction is bid in reward points." : null;
+  const names = member.tiers.map((t) => t.name);
+  const top = names.length - 1;
+  const tierLabel = (i) => (i >= top ? `${names[top]} members` : `${names[i]} members and up`);
+  const parts = [];
+  if (auction.minTierRank > 0) {
+    let s = `${tierLabel(auction.minTierRank)} only.`;
+    if (access?.reason === "members") s += member.signedIn ? ` You're ${names[member.rank] || names[0]} right now.` : " Sign in to bid.";
+    parts.push(s);
+  }
+  if (auction.earlyHours > 0 && access?.reason !== "ended" && new Date() < new Date(auction.startsAt)) {
+    const h = auction.earlyHours;
+    parts.push(access?.early
+      ? `Early access: you can bid now, ${h} hour${h === 1 ? "" : "s"} before everyone else.`
+      : `${tierLabel(Math.max(1, auction.earlyTierRank))} can bid ${h} hour${h === 1 ? "" : "s"} early.`);
+  }
+  if (auction.pointsOnly) {
+    parts.push(member.signedIn
+      ? `Bid with reward points. You have ${Math.max(0, available).toLocaleString("en-US")} points free to bid.`
+      : "Bid with reward points. Sign in to see yours.");
+  }
+  return parts.length ? parts.join(" ") : null;
+}
 import { getShopPlan } from "../plans.server";
 import { getShopSettings } from "../settings.server";
 import { checkBidder } from "../bidder-rules.server";
@@ -112,6 +141,19 @@ export const loader = async ({ request }) => {
   }
   const hasReserve = auction?.reservePrice != null;
 
+  // Member perks: members-only, early access, bid in points (looked up only for auctions that use them).
+  let perkMember = null, access = null, notice = null, freePoints = 0;
+  if (hasPerks(auction)) {
+    perkMember = await memo("perk:" + shop + "|" + (loggedInCustomerId || "-"), 15_000, () => auctionMember(shop, loggedInCustomerId)).catch(() => null);
+    access = perkMember ? auctionAccess(auction, perkMember.rank) : null;
+    if (auction.pointsOnly && perkMember?.signedIn) {
+      freePoints = perkMember.points - (await pointsHeld(shop, loggedInCustomerId, auction.id).catch(() => 0));
+    }
+    notice = perksNotice(auction, perkMember, access, freePoints);
+  }
+  const shownState = auction ? (access?.early ? "LIVE" : auctionState(auction)) : null;
+  const ceilIf = (v) => (auction?.pointsOnly ? wholePoints(v) : v);
+
 
   const watchPlan = shop ? await planCached(shop) : null;
   const watching = Boolean(mine?.watching);
@@ -139,11 +181,14 @@ export const loader = async ({ request }) => {
           startingBid: auction.startingBid,
           currentBid: auction.currentBid,
           bidCount: auction.bidCount,
-          minimumBid: nextMinimumBid({
+          minimumBid: ceilIf(nextMinimumBid({
             startingBid: auction.startingBid,
             currentBid: auction.currentBid,
             hasBids: publicBids.length > 0,
-          }),
+          })),
+          pointsOnly: Boolean(auction.pointsOnly),
+          notice,
+          membersOnly: access?.reason === "members",
           myMaximumBid: myBid ? Number(myBid.maxBid) : null,
           myStatus,
           highestBidder: highestBid ? maskedBidder(highestBid.bidderId) : null,
@@ -154,10 +199,10 @@ export const loader = async ({ request }) => {
             : null,
           startsAt: auction.startsAt,
           endsAt: auction.endsAt,
-          status: auctionState(auction),
+          status: shownState,
           autoExtend: Boolean(auction.autoExtend) && Boolean(watchPlan?.autoExtend),
           isTest: Boolean(auction.isTest),
-          buyNowPrice: offer.available ? offer.price : null,
+          buyNowPrice: offer.available && !auction.pointsOnly ? offer.price : null,
           // The address (with a signed pass) of the live connection; nothing personal travels on it.
           live: auctionState(auction) !== "ENDED" && liveHasRoom() ? liveStreamUrl(auction.id, process.env.SHOPIFY_APP_URL || url.origin) : null,
           canWatch: Boolean(watchPlan?.emails),
@@ -183,6 +228,7 @@ async function handleBuyNow({ shop, productId, customerId }) {
   if (!shop || !productId) return Response.json({ error: "Missing shop or product." }, { status: 400 });
   const found = await prisma.auction.findFirst({ where: { shop, productId }, orderBy: { createdAt: "desc" } });
   if (!found) return Response.json({ error: "Auction not found." }, { status: 404 });
+  if (found.pointsOnly) return Response.json({ error: "This auction is bid in points, so it has no Buy It Now." }, { status: 409 });
 
   const result = await prisma.$transaction(
     async (tx) => {
@@ -268,7 +314,7 @@ export const action = async ({ request }) => {
   if (formData.get("intent") === "buy-now") {
     return handleBuyNow({ shop, productId, customerId });
   }
-  const amount = Math.round(Number(formData.get("amount")) * 100) / 100;
+  let amount = Math.round(Number(formData.get("amount")) * 100) / 100;
 
   if (!shop || !productId || !Number.isFinite(amount) || amount <= 0) {
     return Response.json({ error: "Enter a valid bid." }, { status: 400 });
@@ -283,7 +329,31 @@ export const action = async ({ request }) => {
   }
 
   const now = new Date();
-  if (now < auction.startsAt) {
+  // Member perks: members-only auctions, early access for top tiers, auctions bid in reward points.
+  let early = false;
+  if (hasPerks(auction)) {
+    const member = await auctionMember(shop, customerId).catch(() => null);
+    if (member) {
+      const access = auctionAccess(auction, member.rank, now);
+      const names = member.tiers.map((t) => t.name);
+      if (access.reason === "members") {
+        const need = names[Math.min(auction.minTierRank, names.length - 1)];
+        return Response.json({ error: `This auction is for ${need} members${auction.minTierRank < names.length - 1 ? " and up" : ""}. You're ${names[member.rank] || names[0]} right now.` }, { status: 403 });
+      }
+      early = access.early;
+    } else if (auction.pointsOnly) {
+      return Response.json({ error: "This store's rewards program is off, so points bids can't be placed right now." }, { status: 409 });
+    }
+    if (auction.pointsOnly) {
+      amount = Math.floor(amount);
+      if (amount < 1) return Response.json({ error: "Enter a bid in whole points." }, { status: 400 });
+      const free = (member?.points || 0) - (await pointsHeld(shop, customerId, auction.id));
+      if (amount > free) {
+        return Response.json({ error: `You have ${Math.max(0, free).toLocaleString("en-US")} points free to bid. Your maximum bid can't be more than that.` }, { status: 409 });
+      }
+    }
+  }
+  if (now < auction.startsAt && !early) {
     return Response.json({ error: "This auction has not started yet." }, { status: 400 });
   }
   if (now >= auction.endsAt) {
@@ -299,15 +369,16 @@ export const action = async ({ request }) => {
       if (!current) return { error: "Auction not found." };
 
       const transactionNow = new Date();
-      if (transactionNow < current.startsAt) return { error: "This auction has not started yet." };
+      if (transactionNow < current.startsAt && !early) return { error: "This auction has not started yet." };
       if (transactionNow >= current.endsAt) return { error: "This auction has ended." };
 
       const preBids = await tx.bid.findMany({ where: { auctionId: current.id } });
-      const minimumBid = nextMinimumBid({
+      const minRaw = nextMinimumBid({
         startingBid: current.startingBid,
         currentBid: current.currentBid,
         hasBids: preBids.length > 0,
       });
+      const minimumBid = current.pointsOnly ? wholePoints(minRaw) : minRaw;
       const existing = preBids.find((bid) => bid.bidderId === customerId) || null;
       const oldMax = existing ? Number(existing.maxBid || existing.amount) : 0;
 
@@ -339,6 +410,11 @@ export const action = async ({ request }) => {
         reservePrice: current.reservePrice,
         bids,
       });
+      // Points auctions only ever show whole points (never more than the leader's own maximum, which is whole).
+      if (current.pointsOnly) {
+        outcome.price = wholePoints(outcome.price);
+        for (const k of Object.keys(outcome.amounts)) outcome.amounts[k] = wholePoints(outcome.amounts[k]);
+      }
 
       for (const bid of bids) {
         const newAmount = outcome.amounts[bid.id];
@@ -414,6 +490,12 @@ export const action = async ({ request }) => {
 
   // Rewards: a bid this week keeps the bidder's weekly streak going (only if the store has rewards on; never blocks the bid).
   onBid(shop, { id: customerId }).catch((e) => console.error("[REWARDS] streak", e?.message || e));
+  // Points auctions: points held for the leader changed, so both shoppers' Rewards panels refresh.
+  if (auction.pointsOnly) {
+    forgetViews(shop, customerId);
+    if (result.previousLeaderId) forgetViews(shop, result.previousLeaderId);
+    memoDelete("perk:" + shop + "|" + customerId);
+  }
 
   const { previousLeaderId: _hidden, ...publicResult } = result;
   return Response.json(publicResult);

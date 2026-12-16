@@ -10,6 +10,7 @@ import { sellNowDecision } from "../sell-now";
 import { getShopSettings, saveShopSettings } from "../settings.server";
 import { BIDDER_RULES } from "../bidder-rules";
 import { parseBuyNowPrice } from "../buy-now";
+import { auctionTierNames } from "../rewards.server";
 import { squareCrop, outputSide, photoProblem } from "../photo-ratio";
 import { urlPhotoProblem } from "../photo-url.server";
 import { wantsBubble } from "../bubble-setting";
@@ -822,6 +823,10 @@ export const loader = async ({ request }) => {
       winnerNotifiedAt: true,
       autoExtend: true,
       isTest: true,
+      pointsOnly: true,
+      minTierRank: true,
+      earlyTierRank: true,
+      earlyHours: true,
     },
   });
 
@@ -855,7 +860,7 @@ export const loader = async ({ request }) => {
     : false;
   const sinceInsights = new Date(Date.now() - 30 * 24 * 3600_000);
   const endedRecent = await prisma.auction.findMany({
-    where: { shop: session.shop, endsAt: { gte: sinceInsights, lte: new Date() }, status: { not: "CANCELLED" } },
+    where: { shop: session.shop, endsAt: { gte: sinceInsights, lte: new Date() }, status: { not: "CANCELLED" }, pointsOnly: false },
     select: { title: true, currentBid: true, bidCount: true, winnerId: true },
   });
   const soldRecent = endedRecent.filter((a) => a.winnerId);
@@ -1073,7 +1078,8 @@ export const loader = async ({ request }) => {
 
   const planNeedsChoiceNow = await planNeedsChoice(session.shop);
   if (planNeedsChoiceNow && viewFromPath(new URL(request.url).pathname) === "add") throw redirect("/app"); // plan first, then the form
-  return { planNeedsChoice: planNeedsChoiceNow, auctions: auctionsWithLeaders, storefrontActivationUrl, timezone, showMenuBanner, blocked, insights, moreAuctions: totalAuctions > auctions.length, embedOff, settings, removedCount: hiddenIds.length, showRemoved, adminBase: `https://admin.shopify.com/store/${session.shop.replace(".myshopify.com", "")}`, liveBlockUrl: `https://admin.shopify.com/store/${session.shop.replace(".myshopify.com", "")}/themes/current/editor?template=index&addAppBlockId=${process.env.SHOPIFY_API_KEY}/live-auctions&target=newAppsSection`, shippingSettingsUrl: `https://admin.shopify.com/store/${session.shop.replace(".myshopify.com", "")}/settings/shipping`, planFlags: { name: planNow.name, insights: Boolean(planNow.insights), autoExtend: Boolean(planNow.autoExtend) } };
+  const rewardsTiers = await auctionTierNames(session.shop).catch(() => null);
+  return { rewardsTiers, planNeedsChoice: planNeedsChoiceNow, auctions: auctionsWithLeaders, storefrontActivationUrl, timezone, showMenuBanner, blocked, insights, moreAuctions: totalAuctions > auctions.length, embedOff, settings, removedCount: hiddenIds.length, showRemoved, adminBase: `https://admin.shopify.com/store/${session.shop.replace(".myshopify.com", "")}`, liveBlockUrl: `https://admin.shopify.com/store/${session.shop.replace(".myshopify.com", "")}/themes/current/editor?template=index&addAppBlockId=${process.env.SHOPIFY_API_KEY}/live-auctions&target=newAppsSection`, shippingSettingsUrl: `https://admin.shopify.com/store/${session.shop.replace(".myshopify.com", "")}/settings/shipping`, planFlags: { name: planNow.name, insights: Boolean(planNow.insights), autoExtend: Boolean(planNow.autoExtend) } };
 };
 
 const actionImpl = async ({ request }) => {
@@ -1422,6 +1428,8 @@ const actionImpl = async ({ request }) => {
           reservePrice: target.reservePrice,
           buyNowPrice: target.buyNowPrice,
           autoExtend: target.autoExtend,
+          pointsOnly: target.pointsOnly,
+          minTierRank: target.minTierRank,
           isTest: durationValue.startsWith("m"),
           startsAt: now,
           endsAt: new Date(now.getTime() + durationMs(durationValue)),
@@ -1574,6 +1582,26 @@ const actionImpl = async ({ request }) => {
   const buyNow = parseBuyNowPrice(formData.get("buyNowPrice"), { startingBid, reservePrice });
   if (intent === "create" && !buyNow.ok) return { error: buyNow.error };
   const buyNowPrice = buyNow.ok ? buyNow.value : null;
+
+  // Member perks (only when the store runs rewards; otherwise every auction is open to everyone, in money).
+  const perkTiers = intent === "create" ? await auctionTierNames(session.shop).catch(() => null) : null;
+  const rankOf = (v) => Math.max(0, Math.min((perkTiers?.length || 1) - 1, Math.round(Number(v) || 0)));
+  const perks = perkTiers
+    ? {
+        pointsOnly: formData.get("bidUnit") === "points",
+        minTierRank: rankOf(formData.get("minTierRank")),
+        earlyTierRank: Math.max(1, rankOf(formData.get("earlyTierRank"))),
+        earlyHours: [0, 1, 3, 6, 12, 24, 48].includes(Number(formData.get("earlyHours"))) ? Number(formData.get("earlyHours")) : 0,
+      }
+    : { pointsOnly: false, minTierRank: 0, earlyTierRank: 0, earlyHours: 0 };
+  if (intent === "create" && perks.pointsOnly) {
+    if (buyNowPrice != null) return { error: "Points auctions can't have a Buy It Now price. Leave it empty." };
+    if (startingBid !== Math.floor(startingBid) || (reservePrice != null && reservePrice !== Math.floor(reservePrice))) {
+      return { error: "Points auctions use whole points: no cents in the starting bid or reserve." };
+    }
+  }
+  if (perks.earlyHours > 0 && perks.earlyTierRank > 0 && perks.minTierRank > perks.earlyTierRank) perks.earlyTierRank = perks.minTierRank;
+  if (perks.earlyHours > 0 && (perkTiers?.length || 0) < 2) perks.earlyHours = 0;
 
   const cleanDescription = description
     ? `<p>${description
@@ -1934,6 +1962,7 @@ const actionImpl = async ({ request }) => {
             ? reservePrice
             : null,
         buyNowPrice,
+        ...perks,
         autoExtend: formData.get("autoExtend") === "1" && Boolean((await getShopPlan(session.shop)).autoExtend),
         isTest: durationValue.startsWith("m"),
         startsAt,
@@ -1955,7 +1984,71 @@ const actionImpl = async ({ request }) => {
   };
 };
 
+const source0 = (auction, prefill) => auction || prefill || null;
+
 /* eslint-disable react/prop-types */
+// Rewards members: who can bid, early access for top tiers, and whether bids are in money or reward points.
+// Shown only when the store runs rewards. Locked once the auction is listed (like the price).
+function MemberPerks({ tiers, source, editing, bidUnit, setBidUnit }) {
+  if (!tiers || !tiers.length) return null;
+  const top = tiers.length - 1;
+  const label = (i) => (i >= top ? `${tiers[top]} only` : `${tiers[i]} and up`);
+  const box = { padding: "10px 12px", border: "1px solid #8a8a8a", borderRadius: 8, maxWidth: 360 };
+  if (editing) {
+    const parts = [
+      source.pointsOnly ? "Bids are in reward points" : "Bids are in money",
+      source.minTierRank > 0 ? `Who can bid: ${label(source.minTierRank)}` : "Who can bid: everyone",
+      source.earlyHours > 0 ? `Early access: ${label(source.earlyTierRank || 1)}, ${source.earlyHours} hours early` : null,
+    ].filter(Boolean);
+    return (
+      <div style={{ background: "#f6f6f7", borderRadius: 10, padding: "10px 14px" }}>
+        <strong>Rewards members</strong>
+        <div style={{ fontSize: 14, marginTop: 4 }}>{parts.join(". ")}.</div>
+        <div style={{ fontSize: 13, color: "#616161" }}>Set when the auction was created, so every bidder is treated the same.</div>
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "grid", gap: 12, background: "#f6f6f7", borderRadius: 10, padding: "12px 14px" }}>
+      <strong>Rewards members (optional)</strong>
+      <label style={{ display: "grid", gap: 6 }}>
+        <span>Bid with</span>
+        <select name="bidUnit" value={bidUnit} onChange={(e) => setBidUnit(e.target.value)} style={box}>
+          <option value="money">Money (normal auction)</option>
+          <option value="points">Reward points (winner pays with points, plus shipping)</option>
+        </select>
+      </label>
+      <label style={{ display: "grid", gap: 6 }}>
+        <span>Who can bid</span>
+        <select name="minTierRank" defaultValue={String(source?.minTierRank || 0)} style={box}>
+          <option value="0">Everyone</option>
+          {tiers.slice(1).map((_, k) => <option key={k + 1} value={String(k + 1)}>{label(k + 1)}</option>)}
+        </select>
+      </label>
+      {tiers.length > 1 ? (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
+          <label style={{ display: "grid", gap: 6 }}>
+            <span>Early access</span>
+            <select name="earlyHours" defaultValue={String(source?.earlyHours || 0)} style={box}>
+              <option value="0">No early access</option>
+              {[1, 3, 6, 12, 24, 48].map((h) => <option key={h} value={String(h)}>{h} hour{h === 1 ? "" : "s"} early</option>)}
+            </select>
+          </label>
+          <label style={{ display: "grid", gap: 6 }}>
+            <span>for</span>
+            <select name="earlyTierRank" defaultValue={String(source?.earlyTierRank || top)} style={box}>
+              {tiers.slice(1).map((_, k) => <option key={k + 1} value={String(k + 1)}>{label(k + 1)}</option>)}
+            </select>
+          </label>
+        </div>
+      ) : null}
+      <span style={{ fontSize: 13, color: "#616161" }}>
+        Points auctions: shoppers bid with their reward points, can only bid points they have, and the winner's points come off when the auction ends (they come back if the sale is cancelled). The winner's invoice is $0 for the item, so they only pay shipping and tax. No Buy It Now.
+      </span>
+    </div>
+  );
+}
+
 /* eslint-disable react/prop-types */
 function AuctionForm({
   auction,
@@ -1963,8 +2056,10 @@ function AuctionForm({
   onCancel,
   timezone,
   allowAutoExtend,
+  rewardsTiers,
 }) {
   const isEdit = Boolean(auction);
+  const [bidUnit, setBidUnit] = useState(source0(auction, prefill)?.pointsOnly ? "points" : "money");
   const source = auction || prefill || null;
   const locked = Boolean(auction) && new Date(auction.startsAt).getTime() <= Date.now();
 
@@ -2222,11 +2317,11 @@ function AuctionForm({
         ) : (
           <>
         <s-number-field
-          label="Starting Bid"
+          label={bidUnit === "points" ? "Starting Bid (points)" : "Starting Bid"}
           name="startingBid"
-          min="0.01"
-          step="0.01"
-          placeholder="25.00"
+          min={bidUnit === "points" ? "1" : "0.01"}
+          step={bidUnit === "points" ? "1" : "0.01"}
+          placeholder={bidUnit === "points" ? "500" : "25.00"}
           value={
             source
               ? String(source.startingBid)
@@ -2236,10 +2331,10 @@ function AuctionForm({
         />
 
         <s-number-field
-          label="Reserve Price"
+          label={bidUnit === "points" ? "Reserve (points)" : "Reserve Price"}
           name="reservePrice"
           min="0"
-          step="0.01"
+          step={bidUnit === "points" ? "1" : "0.01"}
           placeholder="Optional"
           value={
             source?.reservePrice != null
@@ -2263,6 +2358,8 @@ function AuctionForm({
         <span style={{ fontSize: 13, color: "#616161" }}>
           Optional. Shoppers can buy at this price until the first bid is placed, which ends the auction. It must be higher than the starting bid and at least the reserve.
         </span>
+
+        <MemberPerks tiers={rewardsTiers} source={source} editing={isEdit} bidUnit={bidUnit} setBidUnit={setBidUnit} />
 
         <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14, opacity: allowAutoExtend ? 1 : 0.6 }}>
           <input
@@ -2507,7 +2604,7 @@ function AuctionForm({
 }
 
 export default function AuctionsPage() {
-  const { planNeedsChoice, auctions, storefrontActivationUrl, timezone, showMenuBanner, blocked = [], insights, planFlags, moreAuctions, embedOff, shippingSettingsUrl, liveBlockUrl, adminBase, settings, removedCount = 0, showRemoved = false } = useLoaderData();
+  const { rewardsTiers = null, planNeedsChoice, auctions, storefrontActivationUrl, timezone, showMenuBanner, blocked = [], insights, planFlags, moreAuctions, embedOff, shippingSettingsUrl, liveBlockUrl, adminBase, settings, removedCount = 0, showRemoved = false } = useLoaderData();
   const paidCount = auctions.filter((a) => a.paymentStatus === "COMPLETED").length;
   const location = useLocation();
   const navigate = useNavigate();
@@ -2747,6 +2844,7 @@ export default function AuctionsPage() {
             auction={editingAuction}
             timezone={timezone}
             onCancel={leaveForm}
+            rewardsTiers={rewardsTiers}
           />
         ) : (
           <>
@@ -2756,7 +2854,7 @@ export default function AuctionsPage() {
                 <s-button type="button" variant="tertiary" onClick={leaveForm}>Clear</s-button>
               </div>
             )}
-            <AuctionForm key={`${cloneFrom?.id || "new"}-${formNonce}`} timezone={timezone} prefill={cloneFrom} allowAutoExtend={Boolean(planFlags?.autoExtend)} />
+            <AuctionForm key={`${cloneFrom?.id || "new"}-${formNonce}`} timezone={timezone} prefill={cloneFrom} allowAutoExtend={Boolean(planFlags?.autoExtend)} rewardsTiers={rewardsTiers} />
         <BulkImport timezone={timezone} />
           </>
         )}
@@ -2969,7 +3067,9 @@ export default function AuctionsPage() {
                       </span>
                     </div>
                     <div style={{ fontSize: 22, fontWeight: 800, color: "#d72c0d" }}>
-                      ${Number(auction.bidCount > 0 ? auction.currentBid : auction.startingBid).toFixed(2)}
+                      {auction.pointsOnly
+                        ? `${Math.ceil(Number(auction.bidCount > 0 ? auction.currentBid : auction.startingBid)).toLocaleString("en-US")} pts`
+                        : `$${Number(auction.bidCount > 0 ? auction.currentBid : auction.startingBid).toFixed(2)}`}
                       <span style={{ fontSize: 12, fontWeight: 500, color: "#616161" }}>
                         {" "}{auction.bidCount > 0 ? "current" : "starting"} · {auction.bidCount} bid{auction.bidCount === 1 ? "" : "s"}
                       </span>

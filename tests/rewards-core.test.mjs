@@ -224,3 +224,26 @@ test("double-points event: only orders placed during it earn extra", () => {
   assert.equal(normalizeEvent({ event: { multiplier: 1, start: "2026-11-27", end: "2026-11-28" } }), null); // no extra
   assert.equal(normalizeEvent({ eventName: "X", eventMultiplier: 9, eventStart: "2026-01-01", eventEnd: "2026-01-02" }).multiplier, 5); // capped
 });
+
+import { tierIndex, auctionAccess, wholePoints } from "../app/rewards-core.js";
+
+test("member auction perks: tier position, members-only, early access", () => {
+  const tiers = [{ name: "Plankton", minSpend: 0 }, { name: "Starfish", minSpend: 7500 }, { name: "Shark", minSpend: 15000 }];
+  assert.equal(tierIndex(0, tiers), 0);
+  assert.equal(tierIndex(7500, tiers), 1);
+  assert.equal(tierIndex(20000, tiers), 2);
+  const a = { minTierRank: 2, earlyTierRank: 0, earlyHours: 0, startsAt: "2026-12-20T00:00:00Z", endsAt: "2026-12-21T00:00:00Z" };
+  const during = "2026-12-20T12:00:00Z";
+  assert.equal(auctionAccess(a, 2, during).ok, true); // Shark can bid
+  assert.equal(auctionAccess(a, 1, during).reason, "members"); // Starfish can't
+  assert.equal(auctionAccess(a, null, during).reason, "members"); // signed out can't
+  const e = { minTierRank: 0, earlyTierRank: 2, earlyHours: 3, startsAt: "2026-12-20T00:00:00Z", endsAt: "2026-12-21T00:00:00Z" };
+  const before = "2026-12-19T22:00:00Z"; // 2 hours before start
+  assert.equal(auctionAccess(e, 2, before).early, true); // Shark bids early
+  assert.equal(auctionAccess(e, 1, before).reason, "not-started"); // others wait
+  assert.equal(auctionAccess(e, 2, "2026-12-19T20:00:00Z").reason, "early"); // too early even for Shark
+  assert.equal(auctionAccess(e, 0, during).ok, true); // everyone once it starts
+  assert.equal(auctionAccess(e, 2, "2026-12-21T00:00:01Z").reason, "ended");
+  assert.equal(wholePoints(102.5), 103);
+  assert.equal(wholePoints(100), 100);
+});

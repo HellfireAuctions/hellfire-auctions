@@ -28,6 +28,12 @@ function money(value) {
   }
 }
 
+// A bid or price on an auction: points for a points auction, money otherwise.
+function bidText(auction, value) {
+  if (auction?.pointsOnly) return `${Math.ceil(Number(value || 0)).toLocaleString("en-US")} points`;
+  return money(value);
+}
+
 function friendlyTime(date, timeZone) {
   try {
     return new Intl.DateTimeFormat("en-US", {
@@ -210,7 +216,7 @@ export async function notifyOutbid({ shop, auction, outbidCustomerId, currentBid
       heading: "You've been outbid!",
       lines: [
         "Hey there,",
-        `We're letting you know you've been outbid on "${title}". The current bid is now ${money(currentBid)}.`,
+        `We're letting you know you've been outbid on "${title}". The current bid is now ${bidText(auction, currentBid)}.`,
         `The auction ends ${friendlyTime(auction.endsAt, data?.shop?.ianaTimezone)}, so jump back in and raise your bid before time runs out.`,
       ],
       buttonLabel: "Bid Again Now",
@@ -259,7 +265,7 @@ export async function sendEndingSoonReminders() {
           heading: "Less than 1 hour left",
           lines: [
             "Hey there,",
-            `The auction for "${title}" ends at ${friendlyTime(auction.endsAt, data?.shop?.ianaTimezone)}, in under an hour. The current bid is ${money(auction.currentBid)}.`,
+            `The auction for "${title}" ends at ${friendlyTime(auction.endsAt, data?.shop?.ianaTimezone)}, in under an hour. The current bid is ${bidText(auction, auction.currentBid)}.`,
             winning
               ? "You're currently the high bidder. Keep watching in case someone outbids you."
               : "You're not the high bidder right now. Bid again before time runs out.",
@@ -320,7 +326,7 @@ export async function notifyMerchantEnded({ auction, winnerId, reserveMet }) {
     const title = data?.product?.title || auction.title;
     const lines = winnerId
       ? [
-          `"${title}" sold for ${money(auction.currentBid)} with ${auction.bidCount} bid${auction.bidCount === 1 ? "" : "s"}.`,
+          `"${title}" sold for ${bidText(auction, auction.currentBid)} with ${auction.bidCount} bid${auction.bidCount === 1 ? "" : "s"}.`,
           `Winner: ${data?.customer?.email || "Customer " + winnerId}.`,
           "The winner has been sent a Shopify invoice automatically. You'll see the order once they pay.",
         ]
@@ -330,7 +336,7 @@ export async function notifyMerchantEnded({ auction, winnerId, reserveMet }) {
         ];
     await sendEmail({
       to,
-      subject: winnerId ? `Sold: ${title} for ${money(auction.currentBid)}` : `Auction ended: ${title}`,
+      subject: winnerId ? `Sold: ${title} for ${bidText(auction, auction.currentBid)}` : `Auction ended: ${title}`,
       heading: winnerId ? "Your auction sold!" : "Your auction ended",
       lines,
       buttonLabel: "Open Hellfire Auctions",
@@ -386,7 +392,7 @@ export async function notifyReserveNotMet({ auction, customerId }) {
         heading: "The reserve wasn't met",
         lines: [
           "Hey there,",
-          `The auction for "${title}" has ended. You were the highest bidder at ${money(auction.currentBid)}, but the seller's reserve price wasn't met, so there's no sale and you won't be charged.`,
+          `The auction for "${title}" has ended. You were the highest bidder at ${bidText(auction, auction.currentBid)}, but the seller's reserve price wasn't met, so there's no sale and you won't be charged.`,
           "Keep an eye on the store in case the seller relists it.",
         ],
         buttonLabel: "Visit the store",
@@ -432,12 +438,12 @@ export async function sendWinnerInvoiceFallback({ auction, customerId, checkoutU
       lines: secondChance
         ? [
             "Good news!",
-            `The original winner didn't complete the purchase, so "${title}" is now offered to you at ${money(auction.currentBid)}.`,
+            `The original winner didn't complete the purchase, so "${title}" is now offered to you at ${bidText(auction, auction.currentBid)}.`,
             "Use the secure checkout link below to buy it. Please pay within 4 days.",
           ]
         : [
             "Hey there,",
-            `Congratulations! You won "${title}" with a winning bid of ${money(auction.currentBid)}.`,
+            `Congratulations! You won "${title}" with a winning bid of ${bidText(auction, auction.currentBid)}.`,
             "Use the secure checkout link below to complete your purchase. Please pay within 4 days. At checkout you can choose from all of the shipping options the store offers.",
             ...(extraWinsLine ? [extraWinsLine] : []),
           ],
@@ -506,7 +512,7 @@ export async function sendPaymentReminder({ auction, key }) {
         "Hey there,",
         combinedItems
           ? `You won ${sameInvoice.length} items (${money(combinedTotal)} in total), and your combined purchase isn't complete yet.`
-          : `You won "${title}" with a winning bid of ${money(auction.currentBid)}, but your purchase isn't complete yet.`,
+          : `You won "${title}" with a winning bid of ${bidText(auction, auction.currentBid)}, but your purchase isn't complete yet.`,
         `Please pay by ${friendlyTime(due, data?.shop?.ianaTimezone)} so the seller can ship it to you.`,
       ],
       buttonLabel: "Complete your purchase",
@@ -544,7 +550,7 @@ export async function notifyMerchantUnpaid({ auction }) {
       subject: `Unpaid winner: ${title}`,
       heading: "The winner hasn't paid",
       lines: [
-        `The payment deadline has passed for "${title}" (winning bid ${money(auction.currentBid)}).`,
+        `The payment deadline has passed for "${title}" (winning bid ${bidText(auction, auction.currentBid)}).`,
         "Open Hellfire Auctions to send another reminder, offer the item to the next bidder, or cancel the sale and relist it.",
       ],
       buttonLabel: "Open Hellfire Auctions",
@@ -586,7 +592,7 @@ export async function notifyLosers({ auction }) {
         heading: "This auction has ended",
         lines: [
           "Hey there,",
-          `"${title}" sold for ${money(auction.currentBid)}, so your bid didn't win this time.`,
+          `"${title}" sold for ${bidText(auction, auction.currentBid)}, so your bid didn't win this time.`,
           "Thanks for bidding. There may be more auctions running right now.",
         ],
         buttonLabel: "See live auctions",
@@ -628,7 +634,7 @@ export async function notifyWatchersStarted({ auction }) {
         heading: "The auction you're watching has started",
         lines: [
           "Hey there,",
-          `"${title}" is live now at ${money(auction.startingBid)}. It ends ${friendlyTime(auction.endsAt, data?.shop?.ianaTimezone)}.`,
+          `"${title}" is live now at ${bidText(auction, auction.startingBid)}. It ends ${friendlyTime(auction.endsAt, data?.shop?.ianaTimezone)}.`,
         ],
         buttonLabel: "Bid now",
         buttonUrl: auctionLink(data),
@@ -676,7 +682,7 @@ export async function sendWatcherReminders() {
           heading: "Less than 1 hour left",
           lines: [
             "Hey there,",
-            `The auction you're watching, "${title}", ends at ${friendlyTime(auction.endsAt, data?.shop?.ianaTimezone)}, in under an hour. The current bid is ${money(auction.currentBid)}.`,
+            `The auction you're watching, "${title}", ends at ${friendlyTime(auction.endsAt, data?.shop?.ianaTimezone)}, in under an hour. The current bid is ${bidText(auction, auction.currentBid)}.`,
           ],
           buttonLabel: "Bid now",
           buttonUrl: auctionLink(data),
@@ -717,7 +723,7 @@ export async function notifyMerchantTestEnded({ auction, topBidderId }) {
       heading: "Your test auction finished",
       lines: [
         topBidderId && data?.customer?.email
-          ? `The top bidder was ${data.customer.email} at ${money(auction.currentBid)}.`
+          ? `The top bidder was ${data.customer.email} at ${bidText(auction, auction.currentBid)}.`
           : "There was no qualifying top bid.",
         ...(draftLink
           ? [
@@ -850,12 +856,12 @@ export async function notifyMerchantSettleFailed({ auction, error, final }) {
       : `Shopify returned an error: ${text.slice(0, 160)}`;
     const lines = final
       ? [
-          `"${title}" ended with a winning bid of ${money(auction.currentBid)}, but after 24 hours of trying the app could not create the winner's invoice.`,
+          `"${title}" ended with a winning bid of ${bidText(auction, auction.currentBid)}, but after 24 hours of trying the app could not create the winner's invoice.`,
           reason,
           "What you can do: open the auction in Hellfire Auctions and use Offer to next bidder, or create a draft order for the winner in Shopify yourself. Contact support@hellfireauctions.com if you'd like help.",
         ]
       : [
-          `"${title}" has ended with a winning bid of ${money(auction.currentBid)}, but the app could not create the winner's invoice yet.`,
+          `"${title}" has ended with a winning bid of ${bidText(auction, auction.currentBid)}, but the app could not create the winner's invoice yet.`,
           reason,
           "The app will keep trying automatically every 2 minutes for 24 hours, and will email you again if it cannot finish. You don't need to do anything right now.",
         ];
@@ -890,7 +896,7 @@ export async function notifyMerchantAutoOffer({ auction, price, strikes, blocked
     }
     const title = data?.product?.title || auction.title;
     const plural = (n) => `${n} unpaid sale${n === 1 ? "" : "s"}`;
-    const lines = [`The winner of "${title}" didn't pay within 4 days, so the item was offered to the next bidder automatically at ${money(price)}.`];
+    const lines = [`The winner of "${title}" didn't pay within 4 days, so the item was offered to the next bidder automatically at ${bidText(auction, price)}.`];
     if (blocked) lines.push(`The first winner has ${plural(strikes)} on record and was blocked from bidding automatically. You can unblock them in Hellfire Auctions.`);
     else if (strikes > 0) lines.push(`The first winner now has ${plural(strikes)} on record.`);
     lines.push("You can change this under Unpaid winners in Hellfire Auctions.");

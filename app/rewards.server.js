@@ -4,8 +4,13 @@ import prisma from "./db.server.js";
 import {
   normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak, earnableAmount,
   tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue, refundedAmount, shareKey,
-  TIER_BONUS_KINDS, tierProgress,
+  TIER_BONUS_KINDS, tierProgress, tierIndex,
 } from "./rewards-core.js";
+
+const rewardsShopAllowed = (shop) => {
+  const list = String(process.env.REWARDS_SHOPS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return list.includes("all") || list.includes(String(shop || "").toLowerCase());
+};
 
 /** A member's progress toward tiers, in dollars (money spent + qualifying bonuses at the base rate). */
 const progressOf = (member, program) => tierProgress(member?.lifetimeSpend || 0, member?.tierBonus || 0, program);
@@ -66,7 +71,8 @@ export async function applyPoints(shop, customer, { delta, kind, refId, note, am
       const points = Math.max(0, member.points + delta);
       // Taken-back points (refunds, refunded referrals) also come off the tier progress; spending doesn't.
       const takesBack = kind === "refund" || kind === "referral-undo";
-      const lifetime = member.lifetimePoints + (delta > 0 && kind !== "adjust" ? delta : 0) + (takesBack ? delta : 0);
+      const notEarned = kind === "adjust" || kind === "points-auction-refund"; // returned points were never "earned" twice
+      const lifetime = member.lifetimePoints + (delta > 0 && !notEarned ? delta : 0) + (takesBack ? delta : 0);
       const program = await tx.rewardsProgram.findUnique({ where: { shop } });
       const spent = Math.max(0, Math.round(((member.lifetimeSpend || 0) + spend) * 100) / 100);
       // Welcome, win, streak and birthday bonuses also move the tier (share/referral/boost/hand-given points don't).
@@ -327,7 +333,7 @@ export async function onOrderPaid(shop, order, { storeCredit = 0 } = {}) {
   const productIds = [...new Set((order.line_items || []).map((li) => li.product_id).filter(Boolean).map(String))];
   if (productIds.length && program.winBonus) {
     const won = await prisma.auction.findMany({
-      where: { shop, productId: { in: productIds.flatMap((id) => [id, `gid://shopify/Product/${id}`]) } },
+      where: { shop, pointsOnly: false, productId: { in: productIds.flatMap((id) => [id, `gid://shopify/Product/${id}`]) } },
       select: { id: true, title: true, winnerId: true },
     });
     const tail = (v) => String(v || "").split("/").pop();
@@ -436,6 +442,7 @@ async function readMemberView(shop, customerId) {
     }
   }
   const points = member?.points || 0;
+  const held = member ? await pointsHeld(shop, customerId).catch(() => 0) : 0;
   const t = tierFor(progressOf(member, program), program.tiers);
   const history = member
     ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: member.customerId, NOT: { delta: 0 } }, orderBy: { createdAt: "desc" }, take: 10 })
@@ -444,6 +451,8 @@ async function readMemberView(shop, customerId) {
     enabled: true,
     signedIn: Boolean(customerId),
     points,
+    held, // points set aside for points auctions this shopper is winning
+
     value: pointsValue(points, program),
     tier: t.tier, next: t.next, toNext: t.toNext,
     // Shown to shoppers as points at the base rate (tier boosts don't count toward tiers).
@@ -494,6 +503,8 @@ export async function redeem({ shop, customerId, dollars, currency, admin, reque
   const id = gid(customerId);
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: id } } });
   if (!member || member.points < cost) return { ok: false, error: "Not enough points yet." };
+  const held = await pointsHeld(shop, customerId);
+  if (member.points - held < cost) return { ok: false, error: `${held.toLocaleString("en-US")} of your points are held for auctions you're winning.` };
   const ref = requestId || `${id}:${Date.now()}`;
   const took = await applyPoints(shop, { id }, { delta: -cost, kind: "redeem", refId: ref, amount: dollars, note: `$${dollars} store credit` });
   if (!took.applied) return { ok: false, error: "Already done." };
@@ -536,4 +547,84 @@ export async function customerData(shop, customerId) {
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: id } } });
   const ledger = member ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: id }, orderBy: { createdAt: "asc" } }) : [];
   return { member, ledger };
+}
+
+// ---------- Member auction perks: members-only auctions, early access, auctions bid in points ----------
+
+const ACTIVE_STATES = ["UPCOMING", "LIVE", "SETTLING", "SETTLEMENT_RETRY"];
+const tailId = (v) => String(v || "").split("/").pop();
+
+/**
+ * Points this shopper has set aside: the current price of every points auction they lead (still running or
+ * waiting to settle), so the same points can't win two auctions or be cashed in while they're winning one.
+ */
+export async function pointsHeld(shop, customerId, exceptAuctionId = null) {
+  const me = tailId(customerId);
+  const mine = await prisma.bid.findMany({
+    where: {
+      bidderId: { in: [me, gid(me)] },
+      auction: { shop, pointsOnly: true, status: { in: ACTIVE_STATES }, ...(exceptAuctionId ? { id: { not: exceptAuctionId } } : {}) },
+    },
+    select: { auctionId: true },
+  });
+  let held = 0;
+  for (const { auctionId } of mine) {
+    const top = await prisma.bid.findFirst({ where: { auctionId }, orderBy: [{ maxBid: "desc" }, { createdAt: "asc" }], select: { bidderId: true } });
+    if (tailId(top?.bidderId) !== me) continue;
+    const a = await prisma.auction.findUnique({ where: { id: auctionId }, select: { currentBid: true } });
+    held += Math.ceil(Number(a?.currentBid || 0));
+  }
+  return held;
+}
+
+/**
+ * Where a shopper stands for member auction perks. null when the store doesn't run rewards
+ * (then members-only and early-access settings are simply ignored, so nobody is ever locked out by mistake).
+ */
+export async function auctionMember(shop, customerId) {
+  if (!rewardsShopAllowed(shop)) return null;
+  const program = await activeProgram(shop);
+  if (!program) return null;
+  const member = customerId
+    ? await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customerId) } } })
+    : null;
+  const tiers = program.tiers;
+  return {
+    signedIn: Boolean(customerId),
+    rank: customerId ? tierIndex(progressOf(member, program), tiers) : null,
+    points: member?.points || 0,
+    tiers,
+  };
+}
+
+/** The tier names an owner can pick from for auctions (null when rewards are off for the store). */
+export async function auctionTierNames(shop) {
+  if (!rewardsShopAllowed(shop)) return null;
+  const program = await activeProgram(shop);
+  return program ? program.tiers.map((t) => t.name) : null;
+}
+
+/** A points auction was won: its price comes off the winner's points (once per winner, however often this runs). */
+export async function chargeAuctionPoints(auction, winnerId) {
+  const price = Math.ceil(Number(auction.currentBid || 0));
+  if (!(price > 0)) return { applied: false };
+  const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop: auction.shop, customerId: gid(winnerId) } } });
+  const r = await applyPoints(auction.shop, { id: winnerId }, {
+    delta: -price, kind: "points-auction", refId: `${auction.id}:${tailId(winnerId)}`, amount: price, note: `Won "${auction.title}"`,
+  });
+  if (r.applied && (member?.points || 0) < price) {
+    console.error("[REWARDS] points auction winner was short", JSON.stringify({ auctionId: auction.id, price, had: member?.points || 0 }));
+  }
+  return r;
+}
+
+/** A points-auction sale was cancelled (unpaid, or passed to the next bidder): the winner gets their points back. */
+export async function refundAuctionPoints(auction, winnerId) {
+  if (!auction?.pointsOnly || !winnerId) return { applied: false };
+  const ref = `${auction.id}:${tailId(winnerId)}`;
+  const charged = await prisma.rewardsLedger.findUnique({ where: { shop_kind_refId: { shop: auction.shop, kind: "points-auction", refId: ref } } });
+  if (!charged) return { applied: false };
+  return applyPoints(auction.shop, { id: winnerId }, {
+    delta: -charged.delta, kind: "points-auction-refund", refId: ref, note: `Points returned: "${auction.title}" sale cancelled`,
+  });
 }

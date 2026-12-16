@@ -61,7 +61,7 @@ export const loader = async ({ request }) => {
       where: { shop, endsAt: { gt: new Date() }, status: { not: "CANCELLED" } },
       orderBy: { endsAt: "asc" },
       take: 500,
-      select: { id: true, productId: true, title: true, imageUrl: true, currentBid: true, startingBid: true, bidCount: true, startsAt: true, endsAt: true, isTest: true },
+      select: { id: true, productId: true, title: true, imageUrl: true, currentBid: true, startingBid: true, bidCount: true, startsAt: true, endsAt: true, isTest: true, pointsOnly: true },
     }),
   );
   const rows = upcomingAndRunning
@@ -82,6 +82,7 @@ export const loader = async ({ request }) => {
       image: r.imageUrl,
       url: paths.get(r.productId),
       currentBid: Number(r.currentBid || r.startingBid || 0),
+      pointsOnly: Boolean(r.pointsOnly),
       bidCount: r.bidCount || 0,
       endsAt: r.endsAt.toISOString(),
       isTest: Boolean(r.isTest),

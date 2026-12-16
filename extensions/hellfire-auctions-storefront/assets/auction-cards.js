@@ -154,7 +154,7 @@
     setText(badge.querySelector(".hellfire-card-badge__brand"), "");
     setText(badge.querySelector(".hellfire-card-badge__state"), label);
     setText(badge.querySelector(".hellfire-card-badge__amount-label"), amountLabel);
-    setText(badge.querySelector(".hellfire-card-badge__amount"), money(auction.amount));
+    setText(badge.querySelector(".hellfire-card-badge__amount"), auction.pointsOnly ? Math.round(Number(auction.amount || 0)).toLocaleString() + " pts" : money(auction.amount));
     setText(badge.querySelector(".hellfire-card-badge__meta"), timing ? `${bids} \u00b7 ${timing}` : bids);
     const socialEl = badge.querySelector(".hellfire-card-badge__social");
     if (socialEl) {

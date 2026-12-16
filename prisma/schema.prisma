@@ -48,6 +48,10 @@ model Auction {
   winnerCheckoutUrl String?
   winnerDraftOrderId String?
   winnerNotifiedAt DateTime?
+  pointsOnly    Boolean  @default(false)
+  minTierRank   Int      @default(0)
+  earlyTierRank Int      @default(0)
+  earlyHours    Int      @default(0)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   bids          Bid[]

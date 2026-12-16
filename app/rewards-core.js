@@ -299,3 +299,39 @@ export function tierReached(before, after, tiers) {
 export function earnPreview(price, program, lifetimePoints = 0) {
   return pointsForOrder(price, program, lifetimePoints);
 }
+
+// ---------- Member auction perks ----------
+
+/** A member's tier position: 0 = the starting tier, 1 = the next one up, and so on. */
+export function tierIndex(progressDollars, tiers) {
+  const list = normalizeTiers(tiers);
+  let i = 0;
+  list.forEach((t, k) => { if (Math.max(0, Number(progressDollars) || 0) >= t.minSpend) i = k; });
+  return i;
+}
+
+/**
+ * Can this shopper bid on this auction right now?
+ * auction: { minTierRank, earlyTierRank, earlyHours, startsAt, endsAt }; rank: the shopper's tier index (null = no rewards).
+ * Returns { ok, early, opensAt, reason: "members" | "early" | "not-started" | "ended" | null }.
+ */
+export function auctionAccess(auction, rank, now = new Date()) {
+  const t = new Date(now).getTime();
+  const start = new Date(auction.startsAt).getTime();
+  const end = new Date(auction.endsAt).getTime();
+  const minRank = Math.max(0, Number(auction.minTierRank) || 0);
+  const earlyRank = Math.max(1, Number(auction.earlyTierRank) || 0);
+  const hours = Math.max(0, Math.min(168, Number(auction.earlyHours) || 0));
+  const myRank = rank == null ? -1 : Number(rank);
+  const opensAt = hours > 0 ? start - hours * 3600_000 : start;
+  if (t >= end) return { ok: false, early: false, opensAt: new Date(start), reason: "ended" };
+  if (minRank > 0 && myRank < minRank) return { ok: false, early: false, opensAt: new Date(start), reason: "members" };
+  if (t >= start) return { ok: true, early: false, opensAt: new Date(start), reason: null };
+  if (hours > 0 && myRank >= earlyRank && t >= opensAt) return { ok: true, early: true, opensAt: new Date(opensAt), reason: null };
+  return { ok: false, early: false, opensAt: new Date(hours > 0 && myRank >= earlyRank ? opensAt : start), reason: hours > 0 && myRank >= earlyRank ? "early" : "not-started" };
+}
+
+/** Points auctions bid in whole points: increments are rounded up to whole points. */
+export function wholePoints(v) {
+  return Math.ceil(Math.round(Number(v || 0) * 100) / 100);
+}

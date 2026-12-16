@@ -12,6 +12,12 @@ import { startDropsFollowUp } from "./drops-followup.server.js";
 import { eraseOldLiveDrops } from "./live-drops-erasure.server.js";
 import { memoDelete } from "./memo.server.js";
 import { onDataChanged } from "./live-cache.server.js";
+import { chargeAuctionPoints, refundAuctionPoints } from "./rewards.server.js";
+
+// What the winner's invoice charges for the item: a points auction is paid in points, so the item line is free
+// (the winner still pays shipping and tax at checkout).
+const invoiceAmount = (a) => (a?.pointsOnly ? 0 : Number(a?.currentBid || 0));
+const winningBidText = (a) => (a?.pointsOnly ? `${Math.ceil(Number(a.currentBid || 0)).toLocaleString("en-US")} points` : Number(a?.currentBid || 0).toFixed(2));
 
 const ENDING_SOON_WINDOW_MS = 60 * 60_000;
 const RETRY_AFTER_MS = 2 * 60_000; // wait before retrying a failed settlement
@@ -45,7 +51,7 @@ async function createAndSendWinnerInvoice(auction, winnerId, opts = {}) {
   // Inventory apps or manual edits can set the item to 0, which would break the winner's checkout.
   await ensureInvoiceStock(auction).catch((error) => console.error("[hellfire-auctions] stock re-check failed:", error?.message || error));
   // A buyer who already combined their wins into one unpaid invoice gets new wins added to it.
-  if (!auction.winnerDraftOrderId && !opts.secondChance && !opts.test) {
+  if (!auction.pointsOnly && !auction.winnerDraftOrderId && !opts.secondChance && !opts.test) {
     const joined = await tryJoinCombinedInvoice(auction, winnerId);
     if (joined) return joined;
   }
@@ -104,14 +110,15 @@ async function createAndSendWinnerInvoice(auction, winnerId, opts = {}) {
               variantId: variant.id,
               quantity: 1,
               priceOverride: {
-                amount: Number(auction.currentBid).toFixed(2),
+                amount: invoiceAmount(auction).toFixed(2),
                 currencyCode: productData?.shop?.currencyCode || "USD",
               },
             },
           ],
           customAttributes: [
             { key: "Auction ID", value: auction.id },
-            { key: "Winning bid", value: Number(auction.currentBid).toFixed(2) },
+            { key: "Winning bid", value: winningBidText(auction) },
+            ...(auction.pointsOnly ? [{ key: "Paid with", value: "Reward points" }] : []),
           ],
         },
       },
@@ -133,6 +140,9 @@ async function createAndSendWinnerInvoice(auction, winnerId, opts = {}) {
 
   // A test auction's draft order exists so the merchant can see how invoicing works, but nobody is ever emailed about it.
   if (opts.test) return { draftOrderId, checkoutUrl };
+
+  // Points auction: the winning points come off now (once), before the winner is told.
+  if (auction.pointsOnly) await chargeAuctionPoints(auction, winnerId);
 
   if (!auction.winnerNotifiedAt) {
     // Primary: our own email (photo, price, deadline, secure checkout link). Shopify's invoice email
@@ -166,7 +176,13 @@ async function createAndSendWinnerInvoice(auction, winnerId, opts = {}) {
         id: draftOrderId,
         email: {
           subject: opts.secondChance ? `A second chance to buy "${auction.title}" at ${shopName}` : `You won the auction at ${shopName}!`,
-          customMessage: opts.secondChance ? `Good news! The original winner didn't complete the purchase, so "${auction.title}" is now offered to you at ${formatMoney(auction.currentBid, shopInfo?.shop?.currencyCode)}. Use the secure checkout link below to buy it. Please pay within 4 days.` : `Congratulations! You won "${auction.title}" with a winning bid of ${formatMoney(auction.currentBid, shopInfo?.shop?.currencyCode)}. Use the secure checkout link below to complete your purchase. Please pay within 4 days.`,
+          customMessage: (() => {
+            const price = auction.pointsOnly ? winningBidText(auction) : formatMoney(auction.currentBid, shopInfo?.shop?.currencyCode);
+            const extra = auction.pointsOnly ? " Your points have been used, so you only pay shipping and any tax." : "";
+            return opts.secondChance
+              ? `Good news! The original winner didn't complete the purchase, so "${auction.title}" is now offered to you at ${price}.${extra} Use the secure checkout link below to buy it. Please pay within 4 days.`
+              : `Congratulations! You won "${auction.title}" with a winning bid of ${price}.${extra} Use the secure checkout link below to complete your purchase. Please pay within 4 days.`;
+          })(),
         },
       },
     );
@@ -356,7 +372,7 @@ async function repairZeroPriceDrafts() {
   });
   for (const a of recent) {
     try {
-      if (!(Number(a.currentBid) > 0)) continue;
+      if (a.pointsOnly || !(Number(a.currentBid) > 0)) continue; // a points auction's invoice is meant to be $0
       const d = await adminGraphql(
         a.shop,
         `#graphql
@@ -525,7 +541,7 @@ async function restoreVariantDrafts() {
               {
                 variantId,
                 quantity: 1,
-                priceOverride: { amount: Number(a.currentBid).toFixed(2), currencyCode: d?.shop?.currencyCode || "USD" },
+                priceOverride: { amount: invoiceAmount(a).toFixed(2), currencyCode: d?.shop?.currencyCode || "USD" },
               },
             ],
           },
@@ -641,6 +657,7 @@ export async function cancelUnpaidSale(shop, auctionId, blockBidder = false) {
   if ((await draftStatus(shop, a.winnerDraftOrderId)) === "COMPLETED") return { error: "The winner already paid, so the sale can't be cancelled here." };
   const previousWinner = a.winnerId;
   await releaseDraftFor(shop, a);
+  await refundAuctionPoints(a, previousWinner).catch((e) => console.error("[REWARDS] points refund", e?.message || e));
   await prisma.auction.update({
     where: { id: a.id },
     data: { winnerId: null, winnerCheckoutUrl: null, winnerDraftOrderId: null, winnerNotifiedAt: null },
@@ -666,8 +683,16 @@ export async function offerToNextBidder(shop, auctionId) {
   const next = bids.find((b) => b.bidderId !== a.winnerId && !blocked.has(b.bidderId));
   if (!next) return { error: "There's no other bidder to offer this item to." };
   const price = Number(next.maxBid);
+  if (a.pointsOnly) {
+    // The next bidder must still have the points their maximum bid promised.
+    const { auctionMember, pointsHeld } = await import("./rewards.server.js");
+    const m = await auctionMember(shop, next.bidderId).catch(() => null);
+    const free = (m?.points || 0) - (await pointsHeld(shop, next.bidderId, a.id).catch(() => 0));
+    if (free < Math.ceil(price)) return { error: "The next bidder no longer has enough points for their bid." };
+  }
   const strike = await recordStrike(shop, a, a.winnerId, a.winnerDraftOrderId).catch(() => null); // the first winner didn't pay
   await releaseDraftFor(shop, a);
+  await refundAuctionPoints(a, a.winnerId).catch((e) => console.error("[REWARDS] points refund", e?.message || e));
   const updated = await prisma.auction.update({
     where: { id: a.id },
     data: { winnerId: next.bidderId, currentBid: price, winnerDraftOrderId: null, winnerCheckoutUrl: null, winnerNotifiedAt: null },
@@ -675,7 +700,8 @@ export async function offerToNextBidder(shop, auctionId) {
   const { draftOrderId, checkoutUrl } = await createAndSendWinnerInvoice(updated, next.bidderId, { secondChance: true });
   await prisma.auction.update({ where: { id: a.id }, data: { winnerDraftOrderId: draftOrderId, winnerCheckoutUrl: checkoutUrl } });
   const strikeNote = strike?.blocked ? ` The first winner has ${strike.strikes} unpaid sale${strike.strikes === 1 ? "" : "s"} and was blocked from bidding.` : strike?.strikes ? ` The first winner now has ${strike.strikes} unpaid sale${strike.strikes === 1 ? "" : "s"} on record.` : "";
-  return { success: `Second-chance offer sent to the next bidder at ${formatMoney(price, await shopCurrencyCode(shop))}.${strikeNote}` };
+  const priceText = a.pointsOnly ? `${Math.ceil(price).toLocaleString("en-US")} points` : formatMoney(price, await shopCurrencyCode(shop));
+  return { success: `Second-chance offer sent to the next bidder at ${priceText}.${strikeNote}` };
 }
 
 async function shopCurrencyCode(shop) {
@@ -941,7 +967,7 @@ async function variantLine(shop, auction) {
   return {
     variantId,
     quantity: 1,
-    priceOverride: { amount: Number(auction.currentBid).toFixed(2), currencyCode: d?.shop?.currencyCode || "USD" },
+    priceOverride: { amount: invoiceAmount(auction).toFixed(2), currencyCode: d?.shop?.currencyCode || "USD" },
   };
 }
 
@@ -950,7 +976,7 @@ export async function releaseDraftFor(shop, a) {
   if (!a?.winnerDraftOrderId) return;
   const siblings = await prisma.auction.findMany({
     where: { shop, winnerDraftOrderId: a.winnerDraftOrderId, id: { not: a.id } },
-    select: { id: true, productId: true, currentBid: true },
+    select: { id: true, productId: true, currentBid: true, pointsOnly: true },
   });
   if (!siblings.length) {
     await deleteDraft(shop, a.winnerDraftOrderId);
@@ -977,7 +1003,7 @@ export async function combineWinnerInvoices(shop, customerId, { notifyBuyer = fa
   combining.add(lockKey);
   try {
     const wins = await prisma.auction.findMany({
-      where: { shop, winnerId: String(customerId), status: "ENDED", winnerDraftOrderId: { not: null } },
+      where: { shop, winnerId: String(customerId), status: "ENDED", winnerDraftOrderId: { not: null }, pointsOnly: false },
       orderBy: { endsAt: "asc" },
       take: 25,
     });
@@ -1049,7 +1075,7 @@ async function tryJoinCombinedInvoice(auction, winnerId) {
   combining.add(lockKey);
   try {
     const others = await prisma.auction.findMany({
-      where: { shop, winnerId: String(winnerId), status: "ENDED", winnerDraftOrderId: { not: null }, id: { not: auction.id } },
+      where: { shop, winnerId: String(winnerId), status: "ENDED", winnerDraftOrderId: { not: null }, id: { not: auction.id }, pointsOnly: false },
       select: { id: true, title: true, productId: true, currentBid: true, endsAt: true, winnerDraftOrderId: true, winnerCheckoutUrl: true },
     });
     const byDraft = new Map();
@@ -1298,6 +1324,8 @@ async function autoRelistSweep(minGapMs = 30_000) {
           reservePrice: a.reservePrice,
         buyNowPrice: a.buyNowPrice,
           autoExtend: a.autoExtend,
+          pointsOnly: a.pointsOnly,
+          minTierRank: a.minTierRank,
           isTest: false,
           startsAt: start,
           endsAt: new Date(start.getTime() + length),

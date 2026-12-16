@@ -127,7 +127,7 @@
       var info = node("span", "hf-hub__info");
       info.appendChild(node("span", "hf-hub__name", a.title));
       var bid = node("span", "hf-hub__bid", (a.bidCount ? T("Current bid") : T("Starting bid")) + " ");
-      bid.appendChild(node("strong", "", money(a.currentBid, currency)));
+      bid.appendChild(node("strong", "", (a.pointsOnly ? Math.round(Number(a.currentBid || 0)).toLocaleString() + " pts" : money(a.currentBid, currency))));
       info.appendChild(bid);
       var meta = node("span", "hf-hub__meta");
       var time = node("span", "hf-hub__time", left(Date.parse(a.endsAt) - now));

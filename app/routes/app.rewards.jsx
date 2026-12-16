@@ -42,6 +42,8 @@ export const loader = async ({ request }) => {
   return {
     program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
     redeemedDollars,
+    // The Hellfire Club (the owner's own Cash App sales) sends its paid orders to one store's rewards.
+    clubShop: String(process.env.CLUB_SHOP || "onlyultrafrags.myshopify.com").toLowerCase() === session.shop.toLowerCase(),
   };
 };
 
@@ -112,6 +114,7 @@ export const action = async ({ request }) => {
       expiryMonths: num("expiryMonths"), tiers: normalizeTiers(tiers),
       signupBonus: num("signupBonus"), birthdayBonus: num("birthdayBonus"),
       referralBonus: num("referralBonus"), friendBonus: num("friendBonus"), shareBonus: num("shareBonus"),
+      ...(form.get("clubMultiplier") != null ? { clubMultiplier: num("clubMultiplier") } : {}),
     });
     return { message: "Saved." };
   }
@@ -121,7 +124,7 @@ export const action = async ({ request }) => {
 const box = { border: "1px solid #e3e3e3", borderRadius: 12, padding: 16, background: "#fff", display: "grid", gap: 12 };
 
 export default function Rewards() {
-  const { program, missing: need, members, memberCount, redeemedDollars, scopes } = useLoaderData();
+  const { program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop } = useLoaderData();
   const result = useActionData();
   const nav = useNavigation();
   const submit = useSubmit();
@@ -278,6 +281,14 @@ export default function Rewards() {
             <s-number-field label="Referral: points for the member who shared" name="referralBonus" min="0" value={String(program.referralBonus)} details="Paid when the friend's first order is paid" />
             <s-number-field label="Referral: points for the friend" name="friendBonus" min="0" value={String(program.friendBonus)} details="On their first order ($10 or more)" />
             <s-number-field label="Share on social media (once a day)" name="shareBonus" min="0" value={String(program.shareBonus)} details="Facebook, Instagram, TikTok, texts. 0 turns it off" />
+            {clubShop ? (
+              <s-select label="Hellfire Club orders earn" name="clubMultiplier" value={String(program.clubMultiplier || 2)} details="Points on Hellfire Club orders once you mark them paid (on top of tier boosts). The money counts toward tiers like a store order; the extra points don't.">
+                <s-option value="1">Normal points (1x)</s-option>
+                <s-option value="1.5">1.5x points</s-option>
+                <s-option value="2">Double points (2x)</s-option>
+                <s-option value="3">Triple points (3x)</s-option>
+              </s-select>
+            ) : null}
           </div>
 
           <s-heading>Tiers</s-heading>

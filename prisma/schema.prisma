@@ -270,6 +270,7 @@ model RewardsProgram {
   signupBonus     Int      @default(50)  // welcome bonus, once per customer
   birthdayBonus   Int      @default(100) // once a year, in the birthday month
   shareBonus      Int      @default(5)   // sharing the store on social media, once a day
+  clubMultiplier Float  @default(2)
   eventName       String?  // double-points event, e.g. "Black Friday"
   eventMultiplier Float    @default(1) // 2 = double points on orders during the event
   eventStart      DateTime?
@@ -280,6 +281,24 @@ model RewardsProgram {
   look            Json?    // owner's overrides of the look read from the theme
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+// Points earned somewhere the store can't see yet (a Hellfire Club order paid by someone with no store
+// account under that email). They land on the member automatically once an account with that email shows up.
+model RewardsPending {
+  id        String    @id @default(cuid())
+  shop      String
+  email     String
+  name      String?
+  kind      String
+  refId     String
+  amount    Float     @default(0)
+  note      String?
+  createdAt DateTime  @default(now())
+  claimedAt DateTime?
+
+  @@unique([shop, kind, refId])
+  @@index([shop, email])
 }
 
 model RewardsMember {

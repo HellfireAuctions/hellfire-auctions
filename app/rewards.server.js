@@ -70,7 +70,7 @@ export async function applyPoints(shop, customer, { delta, kind, refId, note, am
       });
       const points = Math.max(0, member.points + delta);
       // Taken-back points (refunds, refunded referrals) also come off the tier progress; spending doesn't.
-      const takesBack = kind === "refund" || kind === "referral-undo";
+      const takesBack = kind === "refund" || kind === "referral-undo" || kind === "club-undo";
       const notEarned = kind === "adjust" || kind === "points-auction-refund"; // returned points were never "earned" twice
       const lifetime = member.lifetimePoints + (delta > 0 && !notEarned ? delta : 0) + (takesBack ? delta : 0);
       const program = await tx.rewardsProgram.findUnique({ where: { shop } });
@@ -321,6 +321,7 @@ export async function onOrderPaid(shop, order, { storeCredit = 0 } = {}) {
   const customer = customerFromOrder(order);
   if (!program || !customer) return { applied: false, reason: program ? "guest checkout" : "rewards off" };
   await welcome(shop, customer, program);
+  await claimPending(shop, customer).catch((e) => console.error("[REWARDS] club claim", e?.message || e));
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customer.id) } } });
   // Gift cards bought and money paid with store credit (cashed-in rewards) never earn points.
   const amount = earnableAmount(order, storeCredit);
@@ -434,6 +435,10 @@ async function readMemberView(shop, customerId) {
   if (customerId) {
     const customer = { id: customerId };
     await welcome(shop, customer, program).catch((e) => console.error("[REWARDS] welcome", e?.message || e));
+    if (await hasPending(shop).catch(() => false)) {
+      const who = member?.email ? { email: member.email } : await customerEmail(shop, customerId).catch(() => null);
+      if (who?.email) await claimPending(shop, { id: customerId, email: who.email, name: who.name }).catch((e) => console.error("[REWARDS] club claim", e?.message || e));
+    }
     member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customerId) } } });
     if (member) {
       const paid = await birthdayBonus(shop, customer, member, program).catch(() => ({ applied: false }));
@@ -627,4 +632,116 @@ export async function refundAuctionPoints(auction, winnerId) {
   return applyPoints(auction.shop, { id: winnerId }, {
     delta: -charged.delta, kind: "points-auction-refund", refId: ref, note: `Points returned: "${auction.title}" sale cancelled`,
   });
+}
+
+// ---------- Hellfire Club: the owner's Cash App sales earn points in their store's rewards ----------
+// The Club tells this app (signed, server to server) when the host marks an order paid or takes that back.
+// Only the buyer's email, name and the amount for the goods come over; nothing about the sale goes to Shopify.
+// The buyer is matched to their store account by email; with no account yet, the points wait and land
+// automatically once an account with that email shows up.
+
+const cleanEmail = (e) => String(e || "").trim().toLowerCase();
+
+async function findCustomerByEmail(shop, email) {
+  const member = await prisma.rewardsMember.findFirst({ where: { shop, email: { equals: email, mode: "insensitive" } } });
+  if (member) return { id: member.customerId, email: member.email, name: member.name };
+  const { unauthenticated } = await import("./shopify.server.js");
+  const { admin } = await unauthenticated.admin(shop);
+  const res = await admin.graphql(FIND_CUSTOMER, { variables: { q: `email:"${email.replace(/"/g, "")}"` } });
+  const found = ((await res.json())?.data?.customers?.nodes || []).find((c) => cleanEmail(c.email) === email);
+  return found ? { id: found.id, email: found.email, name: [found.firstName, found.lastName].filter(Boolean).join(" ") || null } : null;
+}
+
+/** Points for a Club order: the tier boost applies, times the Club bonus (2x by default). Double-points events don't stack. */
+async function clubPoints(shop, customerId, amount, program) {
+  const member = customerId ? await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customerId) } } }) : null;
+  return Math.floor(pointsForOrder(amount, program, progressOf(member, program), null) * (program.clubMultiplier || 2));
+}
+
+/**
+ * A Club order was marked paid (action "paid") or un-paid/cancelled after being paid (action "undo").
+ * Safe to send twice: an order earns once per time it is paid, and is taken back once per time it is undone.
+ */
+export async function onClubOrder(shop, { orderId, email, name, amount, action }) {
+  const program = await activeProgram(shop);
+  if (!program) return { ok: false, reason: "rewards off" };
+  email = cleanEmail(email);
+  amount = Math.round(Math.max(0, Number(amount) || 0) * 100) / 100;
+  const tag = `club:${orderId}`;
+  if (!orderId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, reason: "bad order" };
+
+  const paid = await prisma.rewardsLedger.findMany({ where: { shop, orderId: tag, kind: "club" }, orderBy: { createdAt: "asc" } });
+  const undone = await prisma.rewardsLedger.count({ where: { shop, orderId: tag, kind: "club-undo" } });
+  const waiting = await prisma.rewardsPending.findMany({ where: { shop, kind: "club", refId: { startsWith: `${tag}:` }, claimedAt: null } });
+  const rounds = paid.length + waiting.length; // how many times this order has been paid so far
+
+  if (action === "paid") {
+    if (paid.length > undone || waiting.length) return { ok: true, already: true };
+    if (!(amount > 0)) return { ok: true, reason: "nothing to earn" };
+    const refId = `${tag}:${rounds + 1}`;
+    const customer = await findCustomerByEmail(shop, email);
+    if (!customer) {
+      await prisma.rewardsPending.create({ data: { shop, email, name: name || null, kind: "club", refId, amount, note: `Hellfire Club order #${orderId}` } }).catch((e) => { if (!isDuplicate(e)) throw e; });
+      pendingCount.delete(shop);
+      return { ok: true, waiting: true };
+    }
+    const delta = await clubPoints(shop, customer.id, amount, program);
+    const r = await applyPoints(shop, customer, { delta, kind: "club", refId, orderId: tag, amount, spend: amount, note: `Hellfire Club order #${orderId}` });
+    return { ok: true, earned: r.applied ? delta : 0 };
+  }
+
+  if (action === "undo") {
+    if (waiting.length) {
+      await prisma.rewardsPending.deleteMany({ where: { id: { in: waiting.map((w) => w.id) } } });
+      pendingCount.delete(shop);
+      return { ok: true, removed: true };
+    }
+    if (paid.length <= undone) return { ok: true, already: true };
+    const last = paid[paid.length - 1];
+    const r = await applyPoints(shop, { id: last.customerId }, {
+      delta: -last.delta, kind: "club-undo", refId: `${tag}:${undone + 1}`, orderId: tag, amount: last.amount,
+      spend: -(last.amount || 0), note: `Hellfire Club order #${orderId} no longer paid`,
+    });
+    return { ok: true, takenBack: r.applied ? last.delta : 0 };
+  }
+  return { ok: false, reason: "unknown action" };
+}
+
+// Whether a store has any waiting Club points at all (asked on panel views, so it is remembered for a minute).
+const pendingCount = new Map();
+async function hasPending(shop) {
+  const hit = pendingCount.get(shop);
+  if (hit && Date.now() - hit.at < 60_000) return hit.n > 0;
+  const n = await prisma.rewardsPending.count({ where: { shop, claimedAt: null } });
+  pendingCount.set(shop, { at: Date.now(), n });
+  return n > 0;
+}
+
+/** A customer with waiting Club points showed up (store order, or opened their rewards): the points land now. */
+export async function claimPending(shop, customer) {
+  const email = cleanEmail(customer?.email);
+  if (!email || !customer?.id || !(await hasPending(shop))) return 0;
+  const program = await activeProgram(shop);
+  if (!program) return 0;
+  const rows = await prisma.rewardsPending.findMany({ where: { shop, email, claimedAt: null }, orderBy: { createdAt: "asc" } });
+  let total = 0;
+  for (const p of rows) {
+    const took = await prisma.rewardsPending.updateMany({ where: { id: p.id, claimedAt: null }, data: { claimedAt: new Date() } });
+    if (took.count !== 1) continue; // claimed by another request
+    const delta = await clubPoints(shop, customer.id, p.amount, program);
+    const r = await applyPoints(shop, customer, { delta, kind: "club", refId: p.refId, orderId: p.refId.replace(/:\d+$/, ""), amount: p.amount, spend: p.amount, note: p.note });
+    if (r.applied) total += delta;
+  }
+  pendingCount.delete(shop);
+  return total;
+}
+
+/** The signed-in shopper's email, asked of Shopify only when the store has waiting Club points. */
+async function customerEmail(shop, customerId) {
+  const { unauthenticated } = await import("./shopify.server.js");
+  const { admin } = await unauthenticated.admin(shop);
+  const res = await admin.graphql(`#graphql
+    query CustomerEmail($id: ID!) { customer(id: $id) { email firstName lastName } }`, { variables: { id: gid(customerId) } });
+  const c = (await res.json())?.data?.customer;
+  return c ? { email: c.email, name: [c.firstName, c.lastName].filter(Boolean).join(" ") || null } : null;
 }

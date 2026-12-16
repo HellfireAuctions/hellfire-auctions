@@ -67,6 +67,7 @@ export function normalizeProgram(p = {}) {
     signupBonus: asInt(p.signupBonus, 50),
     birthdayBonus: asInt(p.birthdayBonus, 100),
     shareBonus: asInt(p.shareBonus, 5),
+    clubMultiplier: Math.min(5, Math.max(1, Number(p.clubMultiplier) || 2)),
     event: normalizeEvent(p),
     reviewBonus: asInt(p.reviewBonus, 25),
     expiryMonths: asInt(p.expiryMonths, 12, 0, 120),

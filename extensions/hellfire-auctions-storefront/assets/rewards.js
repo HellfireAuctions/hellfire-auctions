@@ -74,12 +74,14 @@
     });
     var bg = best || bgOf(document.querySelector("main") || document.body);
     // 2) text color: a paragraph or heading sitting on that background
-    var text = body.color, txtEl = null, ps = document.querySelectorAll("main p, main h1, main h2, main h3, footer p, p, h2");
-    for (var i = 0; i < ps.length && i < 80; i++) {
-      if (visible(ps[i]) && bgOf(ps[i]) === bg && contrast(getComputedStyle(ps[i]).color, bg) > 3) { txtEl = ps[i]; break; }
+    // Body text is the plainest readable color on that background (colorful text is the brand, not body text).
+    var text = null, plainest = 9, ps = document.querySelectorAll("main p, main li, main span, footer p, footer li, p, li");
+    for (var i = 0; i < ps.length && i < 200; i++) {
+      if (!visible(ps[i]) || bgOf(ps[i]) !== bg) continue;
+      var c0 = getComputedStyle(ps[i]).color;
+      if (contrast(c0, bg) > 4.5 && chroma(c0) < plainest) { plainest = chroma(c0); text = c0; }
     }
-    if (txtEl) text = getComputedStyle(txtEl).color;
-    if (!rgb(text) || contrast(text, bg) < 3) text = lum(bg) < 0.25 ? "rgb(243,236,232)" : "rgb(20,20,20)";
+    if (!text || plainest > 0.2) text = lum(bg) < 0.25 ? "rgb(243,236,232)" : "rgb(20,20,20)";
     var v = rgb(text); text = "rgb(" + v.join(",") + ")"; // drop any see-through, the panel needs crisp text
     // 3) brand color: the most colorful color the store uses that stands out on that background
     var cands = [], btn = null;
@@ -153,11 +155,12 @@
     var bg = L.bg, tx = L.text, side = cfg.position === "right" ? "right" : "left";
     var surf = mix(tx, bg, L.dark ? 6 : 4), line = mix(tx, bg, L.dark ? 16 : 12), muted = mix(tx, bg, 68);
     var soft = mix(A, bg, L.dark ? 18 : 10), glow = mix(A, bg, L.dark ? 34 : 18);
-    var r = parseInt(L.radius, 10), R = isNaN(r) ? 12 : Math.min(r, 24), card = R > 0 ? Math.max(10, Math.min(20, R + 6)) : 0;
-    var round = R > 0 ? "999px" : "0";
+    // Soft, rounded shapes (like the design) on every theme; very round themes get a little rounder.
+    var r = parseInt(L.radius, 10), R = isNaN(r) ? 12 : Math.min(r, 24), card = Math.max(14, Math.min(20, R + 6));
+    var round = "999px", btnR = "max(" + (L.radius || "0px") + ", 12px)";
     return ":host{all:initial;display:block}*{box-sizing:border-box}" +
       ".wrap{position:fixed;z-index:2147482000;bottom:" + (cfg.offset || 20) + "px;" + side + ":20px;font-family:" + F + ";color:" + tx + "}" +
-      ".pill{display:inline-flex;align-items:center;gap:10px;background:linear-gradient(135deg," + A + "," + mix(A, "#000", 80) + ");color:" + L.onAccent + ";border:0;border-radius:" + (R > 0 ? "999px" : "0") + ";padding:7px 18px 7px 7px;min-height:50px;font:700 15px " + F + ";text-transform:" + L.transform + ";letter-spacing:" + L.letter + ";cursor:pointer;box-shadow:0 10px 30px " + mix(A, "transparent", 45) + ",0 2px 6px rgba(0,0,0,.22);transition:transform .15s ease,box-shadow .15s ease}" +
+      ".pill{display:inline-flex;align-items:center;gap:10px;background:linear-gradient(135deg," + A + "," + mix(A, "#000", 80) + ");color:" + L.onAccent + ";border:0;border-radius:999px;padding:7px 18px 7px 7px;min-height:50px;font:700 15px " + F + ";text-transform:" + L.transform + ";letter-spacing:" + L.letter + ";cursor:pointer;box-shadow:0 10px 30px " + mix(A, "transparent", 45) + ",0 2px 6px rgba(0,0,0,.22);transition:transform .15s ease,box-shadow .15s ease}" +
       ".pill:hover{transform:translateY(-2px);box-shadow:0 14px 36px " + mix(A, "transparent", 55) + ",0 2px 6px rgba(0,0,0,.22)}" +
       ".pill:focus-visible,.go:focus-visible,.opt:focus-visible{outline:3px solid " + mix(A, tx, 60) + ";outline-offset:2px}" +
       ".ic{width:36px;height:36px;border-radius:" + round + ";background:" + mix(L.onAccent, "transparent", 20) + ";display:inline-flex;align-items:center;justify-content:center;flex:none}" +
@@ -189,7 +192,7 @@
       ".opt.best{background:" + A + ";color:" + L.onAccent + ";border-color:" + A + "}" +
       ".opt[disabled]{opacity:.5;cursor:default;border-style:dashed}" +
       "select.opt,input.opt{min-height:44px;width:100%}" +
-      ".go{display:block;text-align:center;text-decoration:none;background:" + A + ";color:" + L.onAccent + ";border:0;border-radius:" + L.radius + ";padding:13px 18px;min-height:46px;font:700 15px " + F + ";text-transform:" + L.transform + ";letter-spacing:" + L.letter + ";cursor:pointer;width:100%}" +
+      ".go{display:block;text-align:center;text-decoration:none;background:" + A + ";color:" + L.onAccent + ";border:0;border-radius:" + btnR + ";padding:13px 18px;min-height:46px;font:700 15px " + F + ";text-transform:" + L.transform + ";letter-spacing:" + L.letter + ";cursor:pointer;width:100%}" +
       ".go.ghost{background:transparent;color:" + tx + ";border:1px solid " + line + "}" +
       ".tier{display:flex;gap:12px;align-items:center;padding:14px 16px;border:1px solid " + line + ";border-radius:" + card + "px;background:" + surf + "}" +
       ".tier.me{border-color:" + A + ";background:" + soft + "}" +

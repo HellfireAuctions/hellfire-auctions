@@ -195,3 +195,15 @@ test("share points: 5 by default, at most once a day", () => {
   assert.equal(a, b); // same day: same key, so the second share pays nothing
   assert.notEqual(a, c); // next day: pays again
 });
+
+import { tierProgress, TIER_BONUS_KINDS } from "../app/rewards-core.js";
+
+test("tier progress: money spent plus welcome/win/streak/birthday bonuses, never boosts, shares or referrals", () => {
+  const program = { pointsPerDollar: 1, tiers: [{ name: "Plankton", minSpend: 0 }, { name: "Starfish", minSpend: 7500, multiplier: 1.25 }] };
+  assert.deepEqual(TIER_BONUS_KINDS, ["signup", "win", "streak", "birthday"]);
+  assert.equal(tierProgress(0, 50, program), 50); // welcome bonus only
+  assert.equal(tierFor(tierProgress(0, 50, program), program.tiers).toNext, 7450); // "7,450 more points to Starfish"
+  assert.equal(tierProgress(7400, 100, program), 7500);
+  assert.equal(tierFor(tierProgress(7400, 100, program), program.tiers).tier.name, "Starfish");
+  assert.equal(tierProgress(100, 50, { ...program, pointsPerDollar: 2 }), 125); // bonus counts at the base rate
+});

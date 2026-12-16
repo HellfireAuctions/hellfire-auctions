@@ -4,7 +4,11 @@ import prisma from "./db.server.js";
 import {
   normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak, earnableAmount,
   tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue, refundedAmount, shareKey,
+  TIER_BONUS_KINDS, tierProgress,
 } from "./rewards-core.js";
+
+/** A member's progress toward tiers, in dollars (money spent + qualifying bonuses at the base rate). */
+const progressOf = (member, program) => tierProgress(member?.lifetimeSpend || 0, member?.tierBonus || 0, program);
 
 // Emails are loaded only when one is actually sent (keeps this file light and free of import loops).
 function notify(fn, args) {
@@ -60,11 +64,15 @@ export async function applyPoints(shop, customer, { delta, kind, refId, note, am
       const lifetime = member.lifetimePoints + (delta > 0 && kind !== "adjust" ? delta : 0) + (takesBack ? delta : 0);
       const program = await tx.rewardsProgram.findUnique({ where: { shop } });
       const spent = Math.max(0, Math.round(((member.lifetimeSpend || 0) + spend) * 100) / 100);
-      const { tier } = tierFor(spent, program?.tiers);
-      const reached = spend > 0 ? tierReached(member.lifetimeSpend || 0, spent, program?.tiers) : null;
+      // Welcome, win, streak and birthday bonuses also move the tier (share/referral/boost/hand-given points don't).
+      const bonus = Math.max(0, (member.tierBonus || 0) + (TIER_BONUS_KINDS.includes(kind) && delta > 0 ? delta : 0));
+      const before = tierProgress(member.lifetimeSpend || 0, member.tierBonus || 0, program || {});
+      const after = tierProgress(spent, bonus, program || {});
+      const { tier } = tierFor(after, program?.tiers);
+      const reached = after > before ? tierReached(before, after, program?.tiers) : null;
       const updated = await tx.rewardsMember.update({
         where: { id: member.id },
-        data: { points, lifetimePoints: Math.max(0, lifetime), lifetimeSpend: spent, tier: tier.name, lastActivityAt: new Date() },
+        data: { points, lifetimePoints: Math.max(0, lifetime), lifetimeSpend: spent, tierBonus: bonus, tier: tier.name, lastActivityAt: new Date() },
       });
       return { applied: true, member: updated, reached };
     }, { hfQuiet: true }).then((r) => {
@@ -217,7 +225,7 @@ export async function manualAdjust(shop, admin, { email, points, purchase, note 
   let earned = 0;
   if (spent) {
     const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: found.id } } });
-    earned = pointsForOrder(spent, program, member?.lifetimeSpend || 0);
+    earned = pointsForOrder(spent, program, progressOf(member, program));
     const r = await applyPoints(shop, customer, {
       delta: earned, kind: "manual-purchase", refId: ref, amount: spent, spend: spent,
       note: why || `In-person purchase ($${spent.toFixed(2)})`,
@@ -305,7 +313,7 @@ export async function onOrderPaid(shop, order, { storeCredit = 0 } = {}) {
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customer.id) } } });
   // Gift cards bought and money paid with store credit (cashed-in rewards) never earn points.
   const amount = earnableAmount(order, storeCredit);
-  const delta = pointsForOrder(amount, program, member?.lifetimeSpend || 0);
+  const delta = pointsForOrder(amount, program, progressOf(member, program));
   const result = await applyPoints(shop, customer, { delta, kind: "order", refId: order.id, amount, spend: amount, note: `Order ${order.name || order.id}` });
   await payReferral(shop, order, customer, amount, program).catch((e) => console.error("[REWARDS] referral", e?.message || e));
   await birthdayBonus(shop, customer, member, program).catch((e) => console.error("[REWARDS] birthday", e?.message || e));
@@ -422,7 +430,7 @@ async function readMemberView(shop, customerId) {
     }
   }
   const points = member?.points || 0;
-  const t = tierFor(member?.lifetimeSpend || 0, program.tiers);
+  const t = tierFor(progressOf(member, program), program.tiers);
   const history = member
     ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: member.customerId, NOT: { delta: 0 } }, orderBy: { createdAt: "desc" }, take: 10 })
     : [];
@@ -432,8 +440,8 @@ async function readMemberView(shop, customerId) {
     points,
     value: pointsValue(points, program),
     tier: t.tier, next: t.next, toNext: t.toNext,
-    // Shown to shoppers as points: what they'd earn from purchases to reach the next tier, at their current rate.
-    toNextPoints: t.next ? Math.ceil(t.toNext * program.pointsPerDollar * t.tier.multiplier) : 0,
+    // Shown to shoppers as points at the base rate (tier boosts don't count toward tiers).
+    toNextPoints: t.next ? Math.ceil(t.toNext * program.pointsPerDollar) : 0,
     streak: { weeks: member?.streakWeeks || 0, goal: program.streakWeeks, bonus: program.streakBonus },
     earn: {
       perDollar: program.pointsPerDollar, win: program.winBonus, streak: program.streakBonus,

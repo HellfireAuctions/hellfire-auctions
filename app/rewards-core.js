@@ -73,6 +73,21 @@ export function normalizeProgram(p = {}) {
   };
 }
 
+/**
+ * Bonuses that also move a member toward the next tier: things the store can see really happened.
+ * Share and referral points don't (they can't be proven the same way), and neither do tier boosts or hand-given points.
+ */
+export const TIER_BONUS_KINDS = ["signup", "win", "streak", "birthday"];
+
+/**
+ * How far a member has come toward tiers, in dollars: money spent plus qualifying bonus points turned into dollars
+ * at the base rate (with 1 point per $1, a 50-point welcome bonus counts like $50 spent). Tier boosts never count.
+ */
+export function tierProgress(lifetimeSpend, tierBonus, program) {
+  const ppd = normalizeProgram(program).pointsPerDollar || 1;
+  return Math.max(0, (Number(lifetimeSpend) || 0) + (Number(tierBonus) || 0) / ppd);
+}
+
 /** The tier for a member who has spent `lifetimeSpend` dollars, the next tier, and the dollars still to go. */
 export function tierFor(lifetimeSpend, tiers) {
   const spent = Math.max(0, Number(lifetimeSpend) || 0);

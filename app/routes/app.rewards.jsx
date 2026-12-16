@@ -3,7 +3,7 @@ import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "re
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { getProgram, saveProgram, manualAdjust, ownerSetBirthday } from "../rewards.server";
-import { normalizeTiers, tierFor, spendCalculator } from "../rewards-core";
+import { normalizeTiers, tierFor, spendCalculator, tierProgress } from "../rewards-core";
 import { REWARDS_SCOPES, rewardsAllowed, subscribeRewards, unsubscribeRewards } from "../rewards-shopify.server";
 
 const MAX_TIERS = 8;
@@ -31,14 +31,14 @@ export const loader = async ({ request }) => {
     getProgram(shop),
     grantedScopes(admin).catch(() => []),
     prisma.rewardsMember.findMany({ where: { shop }, orderBy: { lifetimeSpend: "desc" }, take: 10,
-      select: { name: true, email: true, points: true, lifetimePoints: true, lifetimeSpend: true, tier: true } }),
+      select: { name: true, email: true, points: true, lifetimePoints: true, lifetimeSpend: true, tierBonus: true, tier: true } }),
   ]);
   const memberCount = await prisma.rewardsMember.count({ where: { shop } });
   // Dollars cashed in, as they were at the time (older entries without a saved amount use the current rate).
   const redeems = await prisma.rewardsLedger.findMany({ where: { shop, kind: "redeem" }, select: { delta: true, amount: true } }).catch(() => []);
   const redeemedDollars = Math.floor(redeems.reduce((s, r) => s + (r.amount ?? Math.abs(r.delta) / program.pointsPerCredit), 0));
   // Tier names can be renamed at any time, so show each member's tier from the current tiers, not the stored name.
-  const shown = members.map((m) => ({ ...m, tier: tierFor(m.lifetimeSpend, program.tiers).tier.name }));
+  const shown = members.map((m) => ({ ...m, tier: tierFor(tierProgress(m.lifetimeSpend, m.tierBonus, program), program.tiers).tier.name }));
   return {
     program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
     redeemedDollars,
@@ -219,8 +219,10 @@ export default function Rewards() {
           <s-heading>Tiers</s-heading>
           <s-paragraph>
             Name them anything and use as many as you like (1 to {MAX_TIERS}). A tier is reached by money spent in your
-            store over time: products only, after discounts (no tax, shipping or gift cards; refunds come back off).
-            Bonus points and cashing in never change a tier. The first tier is where everyone starts.
+            store over time (products only, after discounts; no tax, shipping or gift cards; refunds come back off),
+            plus welcome, auction win, bid streak and birthday bonuses. Tier boosts, share and referral points,
+            hand-given points and cashing in never change a tier. Customers see their progress in points. The first
+            tier is where everyone starts.
           </s-paragraph>
           <input type="hidden" name="tierKeys" value={rows.map((r) => r.key).join(",")} />
           {rows.map((r, i) => (

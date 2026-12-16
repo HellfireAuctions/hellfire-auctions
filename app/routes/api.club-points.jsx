@@ -1,10 +1,21 @@
 import crypto from "node:crypto";
-import { onClubOrder } from "../rewards.server";
+import { onClubOrder, getProgram } from "../rewards.server";
 
 // The Hellfire Club (live.hellfirefrags.com) tells the app when an order is marked paid, or stops being paid, so the
 // buyer earns (or loses) rewards points in the store. Server to server only, signed with CLUB_SECRET:
 // the header x-hf-signature is the hex HMAC-SHA256 of the raw body. Requests older than 10 minutes are refused.
-export const loader = () => new Response("Not found", { status: 404 });
+
+// GET: what the Club page tells shoppers ("2x points on everything here"). Just the on/off and the multiplier.
+export const loader = async () => {
+  const shop = String(process.env.CLUB_SHOP || "onlyultrafrags.myshopify.com").toLowerCase();
+  const allowed = String(process.env.REWARDS_SHOPS || "").toLowerCase().split(",").map((s) => s.trim());
+  const program = allowed.includes(shop) || allowed.includes("all") ? await getProgram(shop).catch(() => null) : null;
+  const on = Boolean(program?.enabled && process.env.CLUB_SECRET);
+  return Response.json(
+    { enabled: on, multiplier: on ? program.clubMultiplier || 2 : 0, rewardsUrl: "https://hellfirefrags.com/apps/hellfire-auctions/my-rewards" },
+    { headers: { "Cache-Control": "public, max-age=300" } },
+  );
+};
 
 export const action = async ({ request }) => {
   const secret = process.env.CLUB_SECRET || "";

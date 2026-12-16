@@ -159,6 +159,29 @@ export default function Rewards() {
     setRows(rows.filter((r) => r.key !== key));
   }
 
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
+  async function downloadMembers() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const res = await fetch("/app/export-rewards");
+      if (!res.ok) throw new Error("failed");
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `rewards-members-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setExportError("The download didn't work. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   // Calculator: starts at the top tier's level so the owner sees the most important number first.
   const [calcSpend, setCalcSpend] = useState(() => program.tiers[program.tiers.length - 1]?.minSpend || 1000);
   const calc = spendCalculator(calcSpend, program);
@@ -318,6 +341,15 @@ export default function Rewards() {
             })}
           </ol>
         </div>
+      </s-section>
+
+      <s-section heading="Download your members">
+        <s-paragraph>
+          Every rewards member as a spreadsheet (opens in Excel or Google Sheets): name, email, tier, points, what
+          their points are worth, money spent, birthday and referral code. Your data, any time.
+        </s-paragraph>
+        <div><s-button onClick={downloadMembers} disabled={exporting}>{exporting ? "Preparing…" : "Download members (CSV)"}</s-button></div>
+        {exportError ? <s-paragraph>{exportError}</s-paragraph> : null}
       </s-section>
 
       {members.length ? (

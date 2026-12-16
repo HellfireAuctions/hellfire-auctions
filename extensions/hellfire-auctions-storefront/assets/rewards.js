@@ -39,7 +39,7 @@
   })();
 
   var off = get(local, OFF_KEY);
-  if (off && Date.now() - off.t < 6 * 3600 * 1000 && !cfg.designMode) return;
+  if (off && Date.now() - off.t < 6 * 3600 * 1000 && !cfg.designMode && !document.getElementById("hellfire-rewards-page")) return;
 
   // ---------- read the store's look ----------
   function visible(el) { var r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; }
@@ -99,43 +99,73 @@
   }
 
   // ---------- UI ----------
-  var host, root, open = false, data = null, look = null;
+  // One set of pieces draws both the floating button + panel and the full Rewards page (/apps/.../my-rewards).
+  // Every color is built from the store's own accent, background and text color, so it looks native on any theme.
+  var host, root, open = false, data = null, look = null, pageMode = false, accentNow = "#111";
+  var PAGE_URL = ENDPOINT.replace(/\/rewards\/?$/, "/my-rewards");
 
+  function mix(a, b, pct) { return "color-mix(in srgb, " + a + " " + pct + "%, " + b + ")"; }
   function css(L, o) {
-    var accent = (o && o.accent) || L.accent, font = (o && o.font) || L.font;
-    var panelBg = L.dark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.035)";
-    var line = L.dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)";
-    var muted = L.dark ? "rgba(255,255,255,0.65)" : "rgba(0,0,0,0.6)";
-    return ":host{all:initial}" +
-      "*{box-sizing:border-box}" +
-      ".wrap{position:fixed;z-index:2147482000;bottom:" + (cfg.offset || 20) + "px;" + (cfg.position === "right" ? "right" : "left") + ":20px;font-family:" + font + ";color:" + L.text + "}" +
-      ".pill{background:" + accent + ";color:" + L.onAccent + ";border:0;border-radius:" + L.radius + ";padding:12px 18px;min-height:44px;font:600 14px " + font + ";text-transform:" + L.transform + ";letter-spacing:" + L.letter + ";cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.18)}" +
-      ".panel{position:absolute;bottom:56px;" + (cfg.position === "right" ? "right" : "left") + ":0;width:min(360px,calc(100vw - 32px));max-height:min(72vh,640px);overflow:auto;background:" + L.bg + ";color:" + L.text + ";border:1px solid " + line + ";border-radius:" + (parseInt(L.radius, 10) > 0 ? "14px" : "0") + ";box-shadow:0 18px 50px rgba(0,0,0,.25);padding:18px;display:flex;flex-direction:column;gap:14px}" +
-      ".h{font-family:" + L.headingFont + ";font-weight:" + L.headingWeight + ";margin:0}" +
-      ".big{font-size:30px;line-height:1.1}.muted{color:" + muted + ";font-size:13px}" +
-      ".bar{height:8px;border-radius:" + L.radius + ";background:" + panelBg + ";overflow:hidden}.bar i{display:block;height:100%;background:" + accent + "}" +
-      ".card{background:" + panelBg + ";border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px}" +
-      ".row{display:flex;justify-content:space-between;gap:10px;font-size:14px}" +
-      ".grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}" +
-      ".opt{border:1px solid " + line + ";background:transparent;color:inherit;border-radius:" + L.radius + ";padding:10px;text-align:left;cursor:pointer;min-height:44px;font:inherit}" +
-      ".opt[disabled]{opacity:.45;cursor:default}.opt b{display:block;font-size:18px}" +
-      ".go{background:" + accent + ";color:" + L.onAccent + ";border:0;border-radius:" + L.radius + ";padding:12px;min-height:44px;font:600 15px " + font + ";cursor:pointer;width:100%}" +
-      ".x{position:absolute;top:10px;right:10px;width:36px;height:36px;border:0;background:transparent;color:inherit;font-size:22px;cursor:pointer}" +
-      "a{color:" + accent + "}" +
-      "@media (prefers-reduced-motion:no-preference){.panel{animation:in .18s ease-out}}@keyframes in{from{opacity:0;transform:translateY(6px)}}";
+    var A = (o && o.accent) || L.accent, F = (o && o.font) || L.font, HF = (o && o.font) || L.headingFont;
+    accentNow = A;
+    var bg = L.bg, tx = L.text, side = cfg.position === "right" ? "right" : "left";
+    var surf = mix(tx, bg, L.dark ? 6 : 4), line = mix(tx, bg, L.dark ? 16 : 12), muted = mix(tx, bg, 68);
+    var soft = mix(A, bg, L.dark ? 18 : 10), glow = mix(A, bg, L.dark ? 34 : 18);
+    var r = parseInt(L.radius, 10), R = isNaN(r) ? 12 : Math.min(r, 24), card = R > 0 ? Math.max(10, Math.min(20, R + 6)) : 0;
+    var round = R > 0 ? "999px" : "0";
+    return ":host{all:initial;display:block}*{box-sizing:border-box}" +
+      ".wrap{position:fixed;z-index:2147482000;bottom:" + (cfg.offset || 20) + "px;" + side + ":20px;font-family:" + F + ";color:" + tx + "}" +
+      ".pill{display:inline-flex;align-items:center;gap:10px;background:linear-gradient(135deg," + A + "," + mix(A, "#000", 80) + ");color:" + L.onAccent + ";border:0;border-radius:" + (R > 0 ? "999px" : "0") + ";padding:7px 18px 7px 7px;min-height:50px;font:700 15px " + F + ";text-transform:" + L.transform + ";letter-spacing:" + L.letter + ";cursor:pointer;box-shadow:0 10px 30px " + mix(A, "transparent", 45) + ",0 2px 6px rgba(0,0,0,.22);transition:transform .15s ease,box-shadow .15s ease}" +
+      ".pill:hover{transform:translateY(-2px);box-shadow:0 14px 36px " + mix(A, "transparent", 55) + ",0 2px 6px rgba(0,0,0,.22)}" +
+      ".pill:focus-visible,.go:focus-visible,.opt:focus-visible{outline:3px solid " + mix(A, tx, 60) + ";outline-offset:2px}" +
+      ".ic{width:36px;height:36px;border-radius:" + round + ";background:" + mix(L.onAccent, "transparent", 20) + ";display:inline-flex;align-items:center;justify-content:center;flex:none}" +
+      ".pts{font-variant-numeric:tabular-nums;opacity:.95}" +
+      ".x2{background:" + L.onAccent + ";color:" + A + ";border-radius:999px;padding:2px 8px;font-size:12px;font-weight:800}" +
+      ".panel{position:absolute;bottom:64px;" + side + ":0;width:min(390px,calc(100vw - 24px));max-height:min(78vh,700px);overflow:auto;background:" + bg + ";color:" + tx + ";border:1px solid " + line + ";border-radius:" + card + "px;box-shadow:0 28px 70px rgba(0,0,0,.38);padding:0 0 18px;display:flex;flex-direction:column;gap:16px}" +
+      ".panel>.sec{margin:0 16px}" +
+      ".hero{position:relative;background:linear-gradient(160deg," + glow + " 0%," + soft + " 48%," + bg + " 100%);border:1px solid " + mix(A, bg, 38) + ";border-radius:" + card + "px;padding:22px;display:flex;flex-direction:column;gap:12px}" +
+      ".panel>.hero{border-radius:" + card + "px " + card + "px 0 0;border-width:0 0 1px 0;padding:24px 20px 18px}" +
+      ".eyebrow{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;font-weight:700;color:" + mix(A, tx, 72) + "}" +
+      ".h{font-family:" + HF + ";font-weight:" + L.headingWeight + ";margin:0;line-height:1.08;color:" + tx + "}" +
+      ".num{font-size:36px;letter-spacing:-.5px}.num small{font-size:15px;font-weight:500;color:" + muted + ";letter-spacing:0}" +
+      ".acc{color:" + A + "}" +
+      ".muted{color:" + muted + ";font-size:13px;line-height:1.45}" +
+      ".row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px}" +
+      ".bar{height:10px;border-radius:999px;background:" + mix(tx, bg, 13) + ";overflow:hidden}" +
+      ".bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg," + A + "," + mix(A, "#ffcf4a", 50) + ")}" +
+      ".card{background:" + surf + ";border:1px solid " + line + ";border-radius:" + card + "px;padding:16px;display:flex;flex-direction:column;gap:10px}" +
+      ".chip{display:inline-flex;align-items:center;gap:6px;background:" + soft + ";border:1px solid " + mix(A, bg, 45) + ";color:" + tx + ";border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600}" +
+      ".weeks{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:8px}" +
+      ".wk{height:48px;border-radius:" + Math.min(card, 12) + "px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;border:1px dashed " + line + ";color:" + muted + "}" +
+      ".wk.on{background:" + A + ";border:0;color:" + L.onAccent + "}" +
+      ".earn{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}" +
+      ".ec{background:" + surf + ";border:1px solid " + line + ";border-radius:" + card + "px;padding:14px;display:flex;flex-direction:column;gap:4px}" +
+      ".ec b{font-family:" + HF + ";font-size:21px;color:" + A + ";line-height:1.1}.ec span{font-weight:600;font-size:14px}" +
+      ".grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}" +
+      ".opt{border:1px solid " + line + ";background:" + surf + ";color:inherit;border-radius:" + card + "px;padding:12px 14px;text-align:left;cursor:pointer;min-height:58px;font:inherit;font-size:13px}" +
+      ".opt b{display:block;font-family:" + HF + ";font-size:22px;line-height:1.1}" +
+      ".opt.best{background:" + A + ";color:" + L.onAccent + ";border-color:" + A + "}" +
+      ".opt[disabled]{opacity:.5;cursor:default;border-style:dashed}" +
+      "select.opt,input.opt{min-height:44px;width:100%}" +
+      ".go{display:block;text-align:center;text-decoration:none;background:" + A + ";color:" + L.onAccent + ";border:0;border-radius:" + L.radius + ";padding:13px 18px;min-height:46px;font:700 15px " + F + ";text-transform:" + L.transform + ";letter-spacing:" + L.letter + ";cursor:pointer;width:100%}" +
+      ".go.ghost{background:transparent;color:" + tx + ";border:1px solid " + line + "}" +
+      ".tier{display:flex;gap:12px;align-items:center;padding:14px 16px;border:1px solid " + line + ";border-radius:" + card + "px;background:" + surf + "}" +
+      ".tier.me{border-color:" + A + ";background:" + soft + "}" +
+      ".dot{width:12px;height:12px;border-radius:50%;flex:none}" +
+      ".act{padding:4px 16px}.act .row{padding:11px 0;border-bottom:1px solid " + line + "}.act .row:last-child{border-bottom:0}" +
+      ".plus{color:" + A + ";font-weight:700;white-space:nowrap}.minus{color:" + muted + ";font-weight:700;white-space:nowrap}" +
+      ".x{position:absolute;top:12px;right:12px;width:36px;height:36px;border:0;border-radius:999px;background:" + mix(tx, "transparent", 12) + ";color:inherit;font-size:20px;line-height:1;cursor:pointer;z-index:2}" +
+      "a{color:" + A + "}.st{font-size:18px;margin:0 0 10px}" +
+      ".page{display:flex;flex-direction:column;gap:30px;font-family:" + F + ";color:" + tx + "}" +
+      ".page h2.h{font-size:24px;margin:0 0 12px}" +
+      ".top{display:flex;gap:20px;flex-wrap:wrap}.top>.hero{flex:999 1 520px;min-width:0;padding:32px;gap:16px}.top>.card{flex:1 1 280px;min-width:0;align-self:flex-start}" +
+      ".page .num{font-size:clamp(30px,5vw,46px);letter-spacing:-1px}" +
+      ".cols{display:flex;gap:20px;flex-wrap:wrap}.cols>div{flex:1 1 380px;min-width:0;display:flex;flex-direction:column;gap:10px}" +
+      ".btns{display:flex;gap:10px;flex-wrap:wrap}.btns .go{width:auto}" +
+      "@media (prefers-reduced-motion:no-preference){.panel{animation:in .2s ease-out}}@keyframes in{from{opacity:0;transform:translateY(8px)}}";
   }
 
-  function earnList(d) {
-    var e = d.earn, out = [];
-    if (e.signup) out.push(["+" + n(e.signup), "Join (create an account)"]);
-    if (e.perDollar) out.push([n(e.perDollar) + " pt / " + money(1).replace(/\.00$/, ""), "Every order"]);
-    if (e.win) out.push(["+" + n(e.win), "Win an auction (paid)"]);
-    if (e.streak) out.push(["+" + n(e.streak), "Bid " + d.streak.goal + " weeks in a row"]);
-    if (e.referral) out.push(["+" + n(e.referral), "Refer a friend (their first order)"]);
-    if (e.birthday) out.push(["+" + n(e.birthday), "Your birthday"]);
-    if (e.share) out.push(["+" + n(e.share), "Share us (once a day)"]);
-    return out.map(function (x) { return '<div class="row"><span>' + esc(x[1]) + "</span><b>" + esc(x[0]) + "</b></div>"; }).join("");
-  }
+  var STAR = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17.1l-5.9 3.2 1.3-6.5L2.5 9.3l6.6-.8z"/></svg>';
 
   // A double-points event: "2x points: Black Friday, ends Fri 9:00 PM" (or "coming up" in the week before).
   function eventLine(e) {
@@ -147,70 +177,147 @@
     return e.live ? n(e.multiplier) + "x points: " + e.name + " · ends " + when(e.end)
       : "Coming up: " + n(e.multiplier) + "x points, " + e.name + " · starts " + when(e.start);
   }
+  function rate(d) { return d.pointsPerCredit ? n(d.pointsPerCredit) + " points = " + money(1).replace(/\.00$/, "") : ""; }
+
+  function progress(d) {
+    var t = d.tier, nx = d.next;
+    var lo = t.minSpend != null ? t.minSpend : t.minPoints, hi = nx ? (nx.minSpend != null ? nx.minSpend : nx.minPoints) : 0;
+    var pct = nx ? Math.max(4, Math.min(100, 100 - (d.toNext / Math.max(1, hi - lo)) * 100)) : 100;
+    return '<div style="display:flex;flex-direction:column;gap:8px"><div class="row"><span><b>' + esc(t.name) + '</b> <span class="muted">tier</span></span><span class="muted">' +
+      (nx ? n(d.toNextPoints) + " points to <b>" + esc(nx.name) + "</b>" : "You're at the top tier") + "</span></div>" +
+      '<div class="bar" role="progressbar" aria-label="Progress to the next tier" aria-valuenow="' + Math.round(pct) + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + pct + '%"></i></div>' +
+      (t.perk ? '<div class="muted">' + esc(t.perk) + "</div>" : "") + "</div>";
+  }
+
+  function hero(d, page) {
+    var h = '<div class="hero"><div class="eyebrow">' + (d.signedIn ? "Your rewards" : esc(cfg.label || "Rewards")) + "</div>";
+    if (d.event) h += '<div><span class="chip">★ ' + esc(eventLine(d.event)) + "</span></div>";
+    if (!d.signedIn) {
+      return h + '<p class="h num">Earn points on every order</p><div class="muted" style="font-size:15px">Turn them into store credit' +
+        (d.pointsPerCredit ? " (" + rate(d) + ")" : "") + ". Win auctions for bonus points.</div>" +
+        '<a class="go" href="/account/login" style="' + (page ? "width:auto;align-self:flex-start" : "") + '">Sign in or create an account</a></div>';
+    }
+    h += '<p class="h num">' + (page
+      ? (d.firstName ? "Hey " + esc(d.firstName) + ", you have " : "You have ") + '<span class="acc">' + n(d.points) + " points</span>"
+      : n(d.points) + " <small>points</small>") + "</p>" +
+      '<div class="muted" style="font-size:' + (page ? 16 : 14) + 'px">Worth <b>' + esc(money(d.value)) + "</b> in store credit" +
+      (d.pointsPerCredit ? " (" + rate(d) + ")" : "") + (page ? ". Use it on anything in the shop or an auction you win." : "") + "</div>";
+    if (d.held > 0) h += '<div class="muted">' + n(d.held) + " points are held for points auctions you're winning.</div>";
+    h += progress(d);
+    if (page) h += '<div class="btns"><button class="go" data-act="goto" data-to="cash">Turn points into credit</button><button class="go ghost" data-act="goto" data-to="earn">See how to earn</button></div>';
+    return h + "</div>";
+  }
+
+  function streakCard(d) {
+    if (!d.earn.streak || !d.signedIn) return "";
+    var g = Math.max(1, Math.min(8, d.streak.goal || 4)), w = Math.min(g, d.streak.weeks || 0), cells = "";
+    for (var i = 0; i < g; i++) cells += '<div class="wk' + (i < w ? " on" : "") + '">Wk ' + (i + 1) + "</div>";
+    return '<div class="card sec"><p class="h st">Auction streak</p><div class="muted" style="font-size:14px">Bid ' + g + " weeks in a row for " +
+      '<b class="acc">+' + n(d.earn.streak) + ' bonus points</b>.</div><div class="weeks" style="--n:' + g + '">' + cells + "</div></div>";
+  }
+
+  function earnCards(d) {
+    var e = d.earn, out = [], g = d.streak.goal;
+    if (e.perDollar) out.push([n(e.perDollar) + " pt / " + money(1).replace(/\.00$/, ""), "Any order", "Shop or auction, every dollar counts."]);
+    if (e.signup) out.push(["+" + n(e.signup), "Join", "Just for creating an account."]);
+    if (e.win) out.push(["+" + n(e.win), "Win an auction", "On top of the points for paying."]);
+    if (e.streak) out.push(["+" + n(e.streak), g + "-week bid streak", "Bid " + g + " weeks in a row."]);
+    if (e.referral) out.push(["+" + n(e.referral), "Refer a friend", "When their first order is paid."]);
+    if (e.birthday) out.push(["+" + n(e.birthday), "Your birthday", "Every year, in your birthday month."]);
+    if (e.share) out.push(["+" + n(e.share), "Share us", "Once a day."]);
+    return '<div class="earn">' + out.map(function (x) {
+      return '<div class="ec"><b>' + esc(x[0]) + "</b><span>" + esc(x[1]) + '</span><div class="muted">' + esc(x[2]) + "</div></div>";
+    }).join("") + "</div>";
+  }
+
+  function cashIn(d) {
+    if (!d.signedIn || !d.options || !d.options.length) return "";
+    var ops = d.options.slice(0, 4), best = -1;
+    ops.forEach(function (op, i) { if (op.affordable) best = i; });
+    return '<div class="sec" id="hf-cash"><p class="h st">Cash in points</p><div class="grid">' + ops.map(function (op, i) {
+      return '<button class="opt' + (i === best ? " best" : "") + '" data-act="redeem" data-d="' + op.dollars + '"' + (op.affordable ? "" : " disabled") + "><b>" +
+        esc(money(op.dollars).replace(/\.00$/, "")) + "</b>" + n(op.cost) + " points" + (op.affordable ? "" : " · " + n(op.short) + " to go") + "</button>";
+    }).join("") + '</div><div class="muted" style="margin-top:8px">Credit lands in your account right away and comes off at checkout.</div>' +
+      '<div class="muted" id="msg" role="status" style="margin-top:6px"></div></div>';
+  }
+
+  function tiersList(d) {
+    var list = d.tiers || [], per = (d.earn && d.earn.perDollar) || 1, me = d.signedIn && d.tier ? d.tier.name : null, last = list.length - 1;
+    return list.map(function (t, i) {
+      var dot = i === 0 ? mix("currentColor", "transparent", 45) : i === last ? "#f5c518" : accentNow;
+      var what = t.perk || (Number(t.multiplier) > 1 ? n(t.multiplier) + "× points on every order." : i === 0 ? "Everyone starts here. Points on every order." : "Points on every order.");
+      var at = i === 0 ? "Start" : n(Math.round((t.minSpend != null ? t.minSpend : t.minPoints) * per)) + "+ pts";
+      return '<div class="tier' + (t.name === me ? " me" : "") + '"><div class="dot" style="background:' + dot + '"></div><div style="flex:1">' +
+        "<div><b>" + esc(t.name) + "</b>" + (t.name === me ? ' <span class="muted">· you are here</span>' : "") + '</div><div class="muted">' + esc(what) + "</div></div>" +
+        '<div class="muted">' + at + "</div></div>";
+    }).join("");
+  }
+
+  function activity(d) {
+    if (!d.signedIn) return "";
+    if (!d.history || !d.history.length) return '<div class="card"><div class="muted">Nothing yet. Your points will show up here after your first order or bid.</div></div>';
+    return '<div class="card act">' + d.history.slice(0, pageMode ? 8 : 5).map(function (x) {
+      return '<div class="row"><span>' + esc(x.note || x.kind) + '</span><span class="' + (x.delta > 0 ? "plus" : "minus") + '">' + (x.delta > 0 ? "+" : "") + n(x.delta) + "</span></div>";
+    }).join("") + "</div>";
+  }
+
+  function referralCard(d) {
+    if (!d.referral || !(d.referral.bonus || d.referral.friend)) return "";
+    var link = location.origin + ((window.Shopify && Shopify.routes && Shopify.routes.root) || "/") + "?hfref=" + d.referral.code;
+    return '<div class="card sec"><p class="h st" style="margin:0">Refer a friend</p>' +
+      '<div class="muted">' + (d.referral.friend ? "They get " + n(d.referral.friend) + " points on their first order" : "Share your link") +
+      (d.referral.bonus ? ", you get " + n(d.referral.bonus) + "." : ".") + "</div>" +
+      '<input class="opt" readonly value="' + esc(link) + '" aria-label="Your referral link" style="font-size:13px">' +
+      '<button class="go" data-act="copy" data-link="' + esc(link) + '">Copy my link</button></div>';
+  }
+
+  function shareCard(d) {
+    if (!d.earn.share) return "";
+    var canShare = !!navigator.share;
+    return '<div class="card sec"><p class="h st" style="margin:0">Share us, get ' + n(d.earn.share) + " points</p>" +
+      '<div class="muted">Share the store on Instagram, TikTok, Facebook or by text. Once a day. If a friend buys through it, you get the referral bonus too.</div>' +
+      '<button class="go" data-act="share" data-via="' + (canShare ? "native" : "facebook") + '">' + (canShare ? "Share" : "Share on Facebook") + "</button>" +
+      '<div class="muted" id="smsg" role="status"></div></div>';
+  }
+
+  function birthdayCard(d) {
+    if (!d.birthday || d.birthday.saved || !d.birthday.bonus) return "";
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return '<div class="card sec"><p class="h st" style="margin:0">Birthday bonus</p>' +
+      '<div class="muted">Get ' + n(d.birthday.bonus) + " points every year in your birthday month. You can set it once.</div>" +
+      '<div class="grid"><select class="opt" id="bm" aria-label="Month">' + months.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + "</option>"; }).join("") +
+      '</select><select class="opt" id="bd" aria-label="Day">' + Array.apply(null, Array(31)).map(function (_, i) { return "<option>" + (i + 1) + "</option>"; }).join("") +
+      '</select></div><button class="go" data-act="birthday">Save my birthday</button><div class="muted" id="bmsg" role="status"></div></div>';
+  }
+
+  function renderPage() {
+    var d = data, o = d.look || null;
+    var h = "<style>" + css(look, o) + '</style><div class="page"><div class="top">' + hero(d, true) +
+      (d.signedIn && d.earn.streak ? streakCard(d) : "") + "</div>" +
+      '<div id="hf-earn"><h2 class="h">Ways to earn</h2>' + earnCards(d) + "</div>" +
+      '<div class="cols"><div><h2 class="h">Tiers</h2>' + tiersList(d) + "</div>" +
+      (d.signedIn ? "<div><h2 class=\"h\">Recent activity</h2>" + activity(d) + "</div>" : "") + "</div>";
+    if (d.signedIn) {
+      h += '<div class="cols"><div>' + cashIn(d) + "</div><div>" + referralCard(d) + shareCard(d) + birthdayCard(d) + "</div></div>";
+    }
+    root.innerHTML = h + "</div>";
+  }
 
   function render() {
     if (!data || !data.enabled) { if (host) host.remove(); host = null; return; }
-    var o = data.look || null;
-    var live = data.event && data.event.live;
-    var label = (cfg.label || "Rewards") + (data.signedIn ? " · " + n(data.points) : "") + (live ? " · " + n(data.event.multiplier) + "x" : "");
-    var h = '<style>' + css(look, o) + '</style><div class="wrap">';
+    if (pageMode) return renderPage();
+    var d = data, o = d.look || null, live = d.event && d.event.live;
+    var h = "<style>" + css(look, o) + '</style><div class="wrap">';
     if (open) {
-      h += '<div class="panel" role="dialog" aria-label="Rewards"><button class="x" aria-label="Close" data-act="close">&times;</button>';
-      if (data.event) h += '<div class="card" style="font-weight:600">★ ' + esc(eventLine(data.event)) + "</div>";
-      if (!data.signedIn) {
-        h += '<p class="h big">Earn rewards</p><p class="muted">Get points on every order, turn them into store credit.</p>' +
-          '<div class="card">' + earnList(data) + '</div>' +
-          '<a class="go" style="text-align:center;text-decoration:none;display:block" href="/account/login">Sign in or create an account</a>';
-      } else {
-        var t = data.tier, nx = data.next;
-        // Tiers go by money spent: the bar shows how far into this tier's dollars the shopper is.
-        var lo = t.minSpend != null ? t.minSpend : t.minPoints, hi = nx ? (nx.minSpend != null ? nx.minSpend : nx.minPoints) : 0;
-        var pct = nx ? Math.max(4, Math.min(100, 100 - (data.toNext / Math.max(1, hi - lo)) * 100)) : 100;
-        h += '<div><div class="muted">Your rewards</div><p class="h big">' + n(data.points) + ' <span class="muted">points</span></p>' +
-          '<div class="muted">Worth ' + esc(money(data.value)) + " in store credit</div></div>" +
-          '<div><div class="row"><span><b>' + esc(t.name) + "</b></span><span class=\"muted\">" + (nx ? (data.toNextPoints != null ? n(data.toNextPoints) + " more points to " : esc(money(data.toNext).replace(/\.00$/, "")) + " more to ") + esc(nx.name) : "Top tier") + "</span></div>" +
-          '<div class="bar"><i style="width:' + pct + '%"></i></div>' + (t.perk ? '<div class="muted">' + esc(t.perk) + "</div>" : "") + "</div>";
-        if (data.earn.streak) {
-          h += '<div class="card"><div class="row"><span>Bid streak</span><b>' + data.streak.weeks + " / " + data.streak.goal + " weeks</b></div></div>";
-        }
-        h += '<div><p class="h" style="font-size:16px;margin-bottom:8px">Cash in</p><div class="grid">' +
-          data.options.slice(0, 4).map(function (op) {
-            return '<button class="opt" data-act="redeem" data-d="' + op.dollars + '"' + (op.affordable ? "" : " disabled") + "><b>" +
-              esc(money(op.dollars).replace(/\.00$/, "")) + "</b>" + (op.affordable ? n(op.cost) + " points" : n(op.short) + " more") + "</button>";
-          }).join("") + '</div><div class="muted" id="msg" role="status" style="margin-top:8px"></div></div>';
-        if (data.referral && (data.referral.bonus || data.referral.friend)) {
-          var link = location.origin + ((window.Shopify && Shopify.routes && Shopify.routes.root) || "/") + "?hfref=" + data.referral.code;
-          h += '<div class="card"><p class="h" style="font-size:16px">Refer a friend</p>' +
-            '<div class="muted">' + (data.referral.friend ? "They get " + n(data.referral.friend) + " points on their first order" : "Share your link") +
-            (data.referral.bonus ? ", you get " + n(data.referral.bonus) + "." : ".") + "</div>" +
-            '<input class="opt" readonly value="' + esc(link) + '" aria-label="Your referral link" style="width:100%;font-size:13px">' +
-            '<button class="go" data-act="copy" data-link="' + esc(link) + '">Copy my link</button></div>';
-        }
-        if (data.earn.share) {
-          var canShare = !!navigator.share;
-          h += '<div class="card"><p class="h" style="font-size:16px">Share us, get ' + n(data.earn.share) + " points</p>" +
-            '<div class="muted">Share the store on Instagram, TikTok, Facebook or by text. Once a day. If a friend buys through it, you get the referral bonus too.</div>' +
-            '<button class="go" data-act="share" data-via="' + (canShare ? "native" : "facebook") + '">' + (canShare ? "Share" : "Share on Facebook") + "</button>" +
-            '<div class="muted" id="smsg" role="status"></div></div>';
-        }
-        if (data.birthday && !data.birthday.saved && data.birthday.bonus) {
-          var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-          h += '<div class="card"><p class="h" style="font-size:16px">Birthday bonus</p>' +
-            '<div class="muted">Get ' + n(data.birthday.bonus) + " points every year in your birthday month. You can set it once.</div>" +
-            '<div class="grid"><select class="opt" id="bm" aria-label="Month">' + months.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + "</option>"; }).join("") +
-            '</select><select class="opt" id="bd" aria-label="Day">' + Array.apply(null, Array(31)).map(function (_, i) { return "<option>" + (i + 1) + "</option>"; }).join("") +
-            '</select></div><button class="go" data-act="birthday">Save my birthday</button><div class="muted" id="bmsg" role="status"></div></div>';
-        }
-        h += '<div class="card">' + earnList(data) + "</div>";
-        if (data.history && data.history.length) {
-          h += '<div><p class="h" style="font-size:16px;margin-bottom:6px">Recent</p>' + data.history.slice(0, 5).map(function (x) {
-            return '<div class="row"><span>' + esc(x.note || x.kind) + "</span><b>" + (x.delta > 0 ? "+" : "") + n(x.delta) + "</b></div>";
-          }).join("") + "</div>";
-        }
-      }
-      h += "</div>";
+      h += '<div class="panel" role="dialog" aria-label="Rewards"><button class="x" aria-label="Close" data-act="close">&times;</button>' + hero(d, false);
+      if (d.signedIn) h += cashIn(d) + streakCard(d) + referralCard(d) + shareCard(d) + birthdayCard(d);
+      h += '<div class="sec"><p class="h st">Ways to earn</p>' + earnCards(d) + "</div>";
+      if (d.signedIn && d.history && d.history.length) h += '<div class="sec"><p class="h st">Recent activity</p>' + activity(d) + "</div>";
+      h += '<div class="sec"><a class="go ghost" href="' + esc(PAGE_URL) + '">Open my rewards page</a></div></div>';
     }
-    h += '<button class="pill" data-act="toggle" aria-expanded="' + open + '">' + esc(label) + "</button></div>";
+    h += '<button class="pill" data-act="toggle" aria-expanded="' + open + '" aria-label="' + esc((cfg.label || "Rewards") + (d.signedIn ? ", " + n(d.points) + " points" : "")) + '">' +
+      '<span class="ic">' + STAR + "</span><span>" + esc(cfg.label || "Rewards") + "</span>" +
+      (d.signedIn ? '<span class="pts">· ' + n(d.points) + "</span>" : "") + (live ? '<span class="x2">' + n(d.event.multiplier) + "x</span>" : "") + "</button></div>";
     root.innerHTML = h;
   }
 
@@ -308,8 +415,11 @@
     if (!data || !data.enabled) return;
     try { showEarnHint(data); } catch (e) {}
     look = readLook();
-    host = document.createElement("div");
-    host.id = "hellfire-rewards";
+    var pageBox = document.getElementById("hellfire-rewards-page");
+    pageMode = Boolean(pageBox);
+    host = pageMode ? pageBox : document.createElement("div");
+    if (pageMode) host.innerHTML = "";
+    else host.id = "hellfire-rewards";
     // Many themes (Dawn and its family) hide empty divs with "div:empty { display: none }". Our box looks empty to
     // the theme because everything lives in its shadow DOM, so it's pinned visible here.
     host.style.setProperty("display", "block", "important");
@@ -323,12 +433,13 @@
       else if (a === "copy") copyLink(t);
       else if (a === "birthday") saveBirthday(t);
       else if (a === "share") shareStore(t);
+      else if (a === "goto") { var to = root.getElementById("hf-" + t.getAttribute("data-to")); if (to) to.scrollIntoView({ behavior: "smooth", block: "start" }); }
     });
     document.addEventListener("keydown", function (e) { if (open && e.key === "Escape") { open = false; render(); } });
-    document.body.appendChild(host);
+    if (!pageMode) document.body.appendChild(host);
     render();
   }
 
-  function start() { load(false).then(mount); }
+  function start() { load(Boolean(document.getElementById("hellfire-rewards-page"))).then(mount); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

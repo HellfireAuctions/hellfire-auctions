@@ -452,7 +452,7 @@ async function readMemberView(shop, customerId) {
     signedIn: Boolean(customerId),
     points,
     held, // points set aside for points auctions this shopper is winning
-
+    firstName: String(member?.name || "").trim().split(/\s+/)[0] || null,
     value: pointsValue(points, program),
     tier: t.tier, next: t.next, toNext: t.toNext,
     // Shown to shoppers as points at the base rate (tier boosts don't count toward tiers).

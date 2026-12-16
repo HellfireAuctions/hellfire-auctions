@@ -207,3 +207,20 @@ test("tier progress: money spent plus welcome/win/streak/birthday bonuses, never
   assert.equal(tierFor(tierProgress(7400, 100, program), program.tiers).tier.name, "Starfish");
   assert.equal(tierProgress(100, 50, { ...program, pointsPerDollar: 2 }), 125); // bonus counts at the base rate
 });
+
+import { normalizeEvent, activeEvent } from "../app/rewards-core.js";
+
+test("double-points event: only orders placed during it earn extra", () => {
+  const program = {
+    pointsPerDollar: 1, tiers: [{ name: "Plankton", minSpend: 0 }, { name: "Starfish", minSpend: 7500, multiplier: 1.25 }],
+    event: { name: "Black Friday", multiplier: 2, start: "2026-11-27T05:00:00Z", end: "2026-11-28T05:00:00Z" },
+  };
+  assert.equal(pointsForOrder(100, program, 0, "2026-11-27T12:00:00Z"), 200); // during: 2x
+  assert.equal(pointsForOrder(100, program, 0, "2026-11-28T06:00:00Z"), 100); // after: normal
+  assert.equal(pointsForOrder(100, program, 8000, "2026-11-27T12:00:00Z"), 250); // Starfish 1.25x on top
+  assert.equal(pointsForOrder(100, program, 0), 100); // no time given: normal
+  assert.equal(activeEvent(program, "2026-11-27T05:00:00Z").name, "Black Friday");
+  assert.equal(normalizeEvent({ event: { multiplier: 2, start: "2026-11-28", end: "2026-11-27" } }), null); // end before start
+  assert.equal(normalizeEvent({ event: { multiplier: 1, start: "2026-11-27", end: "2026-11-28" } }), null); // no extra
+  assert.equal(normalizeEvent({ eventName: "X", eventMultiplier: 9, eventStart: "2026-01-01", eventEnd: "2026-01-02" }).multiplier, 5); // capped
+});

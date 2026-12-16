@@ -25,8 +25,13 @@ export async function getProgram(shop) {
 }
 
 export async function saveProgram(shop, input) {
-  const p = normalizeProgram(input);
-  const data = { ...p, look: input.look ?? undefined };
+  const { event, ...p } = normalizeProgram(input);
+  const data = {
+    ...p,
+    eventName: event?.name ?? null, eventMultiplier: event?.multiplier ?? 1,
+    eventStart: event ? new Date(event.start) : null, eventEnd: event ? new Date(event.end) : null,
+    look: input.look ?? undefined,
+  };
   const saved = await prisma.rewardsProgram.upsert({ where: { shop }, create: { shop, ...data }, update: data });
   forgetViews(shop);
   return saved;
@@ -225,7 +230,7 @@ export async function manualAdjust(shop, admin, { email, points, purchase, note 
   let earned = 0;
   if (spent) {
     const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: found.id } } });
-    earned = pointsForOrder(spent, program, progressOf(member, program));
+    earned = pointsForOrder(spent, program, progressOf(member, program), new Date());
     const r = await applyPoints(shop, customer, {
       delta: earned, kind: "manual-purchase", refId: ref, amount: spent, spend: spent,
       note: why || `In-person purchase ($${spent.toFixed(2)})`,
@@ -313,7 +318,8 @@ export async function onOrderPaid(shop, order, { storeCredit = 0 } = {}) {
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customer.id) } } });
   // Gift cards bought and money paid with store credit (cashed-in rewards) never earn points.
   const amount = earnableAmount(order, storeCredit);
-  const delta = pointsForOrder(amount, program, progressOf(member, program));
+  // Placed during a double-points event? The order's own time decides, not when the payment came through.
+  const delta = pointsForOrder(amount, program, progressOf(member, program), order.created_at || order.processed_at || new Date());
   const result = await applyPoints(shop, customer, { delta, kind: "order", refId: order.id, amount, spend: amount, note: `Order ${order.name || order.id}` });
   await payReferral(shop, order, customer, amount, program).catch((e) => console.error("[REWARDS] referral", e?.message || e));
   await birthdayBonus(shop, customer, member, program).catch((e) => console.error("[REWARDS] birthday", e?.message || e));
@@ -449,6 +455,14 @@ async function readMemberView(shop, customerId) {
       birthday: program.birthdayBonus, share: program.shareBonus, review: program.reviewBonus,
     },
     multiplier: t.tier.multiplier,
+    // A double-points event shown to shoppers while it runs (or coming up within a week, so they can plan).
+    event: (() => {
+      const e = program.event;
+      if (!e) return null;
+      const now = Date.now(), start = new Date(e.start).getTime(), end = new Date(e.end).getTime();
+      if (now >= end || start - now > 7 * 86400000) return null;
+      return { ...e, live: now >= start };
+    })(),
     referral: member?.referralCode ? { code: member.referralCode, bonus: program.referralBonus, friend: program.friendBonus } : null,
     birthday: member ? { saved: Boolean(member.birthday), bonus: program.birthdayBonus } : null,
     tiers: program.tiers,

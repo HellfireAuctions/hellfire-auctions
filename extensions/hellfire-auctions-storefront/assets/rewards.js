@@ -137,13 +137,26 @@
     return out.map(function (x) { return '<div class="row"><span>' + esc(x[1]) + "</span><b>" + esc(x[0]) + "</b></div>"; }).join("");
   }
 
+  // A double-points event: "2x points: Black Friday, ends Fri 9:00 PM" (or "coming up" in the week before).
+  function eventLine(e) {
+    if (!e) return "";
+    var when = function (iso) {
+      try { return new Date(iso).toLocaleString(cfg.locale || undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
+      catch (x) { return new Date(iso).toLocaleString(); }
+    };
+    return e.live ? n(e.multiplier) + "x points: " + e.name + " · ends " + when(e.end)
+      : "Coming up: " + n(e.multiplier) + "x points, " + e.name + " · starts " + when(e.start);
+  }
+
   function render() {
     if (!data || !data.enabled) { if (host) host.remove(); host = null; return; }
     var o = data.look || null;
-    var label = (cfg.label || "Rewards") + (data.signedIn ? " · " + n(data.points) : "");
+    var live = data.event && data.event.live;
+    var label = (cfg.label || "Rewards") + (data.signedIn ? " · " + n(data.points) : "") + (live ? " · " + n(data.event.multiplier) + "x" : "");
     var h = '<style>' + css(look, o) + '</style><div class="wrap">';
     if (open) {
       h += '<div class="panel" role="dialog" aria-label="Rewards"><button class="x" aria-label="Close" data-act="close">&times;</button>';
+      if (data.event) h += '<div class="card" style="font-weight:600">★ ' + esc(eventLine(data.event)) + "</div>";
       if (!data.signedIn) {
         h += '<p class="h big">Earn rewards</p><p class="muted">Get points on every order, turn them into store credit.</p>' +
           '<div class="card">' + earnList(data) + '</div>' +
@@ -266,10 +279,11 @@
     if (cfg.productPrice == null || !d || !d.enabled || !d.earn) return;
     if (document.getElementById("hellfire-earn-hint")) return;
     var isAuction = Boolean(document.getElementById("hellfire-auction-root"));
-    var pts = Math.floor(Math.floor(Number(cfg.productPrice) || 0) * (d.earn.perDollar || 0) * (d.multiplier || 1));
+    var ev = d.event && d.event.live ? d.event : null;
+    var pts = Math.floor(Math.floor(Number(cfg.productPrice) || 0) * (d.earn.perDollar || 0) * (d.multiplier || 1) * (ev ? ev.multiplier : 1));
     var text = isAuction
-      ? (d.earn.win ? "Win this and earn +" + n(d.earn.win) + " bonus points, plus points on what you pay" : "")
-      : (pts > 0 ? "Earn " + n(pts) + " reward points with this" : "");
+      ? (d.earn.win ? "Win this and earn +" + n(d.earn.win) + " bonus points, plus points on what you pay" + (ev ? " (" + n(ev.multiplier) + "x during " + ev.name + ")" : "") : "")
+      : (pts > 0 ? "Earn " + n(pts) + " reward points with this" + (ev ? " (" + n(ev.multiplier) + "x " + ev.name + ")" : "") : "");
     if (!text) return;
     // The real product form: visible and with an Add to cart button (themes also hide helper forms, e.g. payment terms).
     function productForm() {

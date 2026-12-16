@@ -3,7 +3,7 @@ import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "re
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { getProgram, saveProgram, manualAdjust, ownerSetBirthday } from "../rewards.server";
-import { normalizeTiers, tierFor, spendCalculator, tierProgress } from "../rewards-core";
+import { normalizeTiers, tierFor, spendCalculator, tierProgress, normalizeEvent } from "../rewards-core";
 import { REWARDS_SCOPES, rewardsAllowed, subscribeRewards, unsubscribeRewards } from "../rewards-shopify.server";
 
 const MAX_TIERS = 8;
@@ -77,6 +77,18 @@ export const action = async ({ request }) => {
     if (r.spent) parts.push(`recorded a $${r.spent.toFixed(2)} purchase (+${r.earned.toLocaleString()} points)`);
     if (r.added) parts.push(`${r.added > 0 ? "added" : "removed"} ${Math.abs(r.added).toLocaleString()} points`);
     return { message: `Done: ${parts.join(" and ")} for ${r.who}. New balance: ${r.balance.toLocaleString()} points.` };
+  }
+
+  if (intent === "event" || intent === "event-clear") {
+    const ev = intent === "event-clear" ? null : {
+      name: form.get("eventName"), multiplier: form.get("eventMultiplier"),
+      start: form.get("eventStart"), end: form.get("eventEnd"),
+    };
+    if (ev && !normalizeEvent({ event: ev })) {
+      return { error: "Check the event: it needs a start, an end after the start, and more than 1x points." };
+    }
+    await saveProgram(shop, { ...program, event: ev });
+    return { message: ev ? "Double-points event saved." : "Double-points event removed." };
   }
 
   if (intent === "birthday") {
@@ -158,6 +170,35 @@ export default function Rewards() {
     if (rows.length <= 1) return;
     setRows(rows.filter((r) => r.key !== key));
   }
+
+  // Double-points event: times are picked in the owner's own time zone and sent as exact moments.
+  const toLocal = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  };
+  // Filled in after the page loads, so dates use the owner's browser time zone (not the server's).
+  const [evStart, setEvStart] = useState("");
+  const [evEnd, setEvEnd] = useState("");
+  const [mounted, setMounted] = useState(false);
+  const evKey = `${program.event?.start || ""}|${program.event?.end || ""}`;
+  useEffect(() => {
+    const [s, e] = evKey.split("|");
+    setEvStart(toLocal(s));
+    setEvEnd(toLocal(e));
+    setMounted(true);
+  }, [evKey]);
+  const asIso = (local) => (local ? new Date(local).toISOString() : "");
+  const evState = (() => {
+    const e = program.event;
+    if (!e) return "No event set.";
+    if (!mounted) return "";
+    const now = Date.now();
+    const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    if (now >= new Date(e.end).getTime()) return `"${e.name}" (${e.multiplier}x) ended ${when(e.end)}.`;
+    if (now >= new Date(e.start).getTime()) return `LIVE NOW: "${e.name}", ${e.multiplier}x points until ${when(e.end)}.`;
+    return `Coming up: "${e.name}", ${e.multiplier}x points from ${when(e.start)} to ${when(e.end)}.`;
+  })();
 
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState(null);
@@ -273,6 +314,46 @@ export default function Rewards() {
           ) : null}
           <div><s-button type="submit" variant="primary" disabled={busy}>Save</s-button></div>
         </Form>
+      </s-section>
+
+      <s-section heading="Double-points event">
+        <s-paragraph>
+          Pick a time window and every order placed in it earns extra points (on top of tier boosts). Customers see it
+          in their Rewards panel and on product pages, starting a week before. Extra event points don't change tiers.
+        </s-paragraph>
+        <s-paragraph><strong>{evState}</strong></s-paragraph>
+        <Form method="post" style={{ display: "grid", gap: 12, maxWidth: 720 }}>
+          <input type="hidden" name="intent" value="event" />
+          <input type="hidden" name="eventStart" value={asIso(evStart)} />
+          <input type="hidden" name="eventEnd" value={asIso(evEnd)} />
+          <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+            <s-text-field label="Event name" name="eventName" maxLength="40" value={program.event?.name || ""} placeholder="e.g. Black Friday" />
+            <s-select label="Points" name="eventMultiplier" value={String(program.event?.multiplier || 2)}>
+              <s-option value="1.5">1.5x points</s-option>
+              <s-option value="2">2x points (double)</s-option>
+              <s-option value="3">3x points (triple)</s-option>
+            </s-select>
+          </div>
+          <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>Starts
+              <input type="datetime-local" value={evStart} onChange={(e) => setEvStart(e.target.value)} required
+                style={{ padding: "8px 10px", border: "1px solid #8a8a8a", borderRadius: 8, font: "inherit" }} />
+            </label>
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>Ends
+              <input type="datetime-local" value={evEnd} onChange={(e) => setEvEnd(e.target.value)} required
+                style={{ padding: "8px 10px", border: "1px solid #8a8a8a", borderRadius: 8, font: "inherit" }} />
+            </label>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <s-button type="submit" variant="primary" disabled={busy}>Save event</s-button>
+          </div>
+        </Form>
+        {program.event ? (
+          <Form method="post" style={{ marginTop: 8 }}>
+            <input type="hidden" name="intent" value="event-clear" />
+            <s-button type="submit" tone="critical" variant="tertiary" disabled={busy}>Remove event</s-button>
+          </Form>
+        ) : null}
       </s-section>
 
       <s-section heading="Add points by hand">

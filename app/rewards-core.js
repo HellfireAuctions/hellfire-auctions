@@ -67,6 +67,7 @@ export function normalizeProgram(p = {}) {
     signupBonus: asInt(p.signupBonus, 50),
     birthdayBonus: asInt(p.birthdayBonus, 100),
     shareBonus: asInt(p.shareBonus, 5),
+    event: normalizeEvent(p),
     reviewBonus: asInt(p.reviewBonus, 25),
     expiryMonths: asInt(p.expiryMonths, 12, 0, 120),
     tiers: normalizeTiers(p.tiers),
@@ -98,12 +99,34 @@ export function tierFor(lifetimeSpend, tiers) {
   return { tier: current, next, toNext: next ? Math.ceil((next.minSpend - spent) * 100) / 100 : 0 };
 }
 
-/** Points for a paid order. Whole dollars only (no points for cents), times the member's tier multiplier. */
-export function pointsForOrder(amount, program, lifetimeSpend = 0) {
+/** A double-points event, cleaned: null unless it has a start, an end after it, and a multiplier above 1 (max 5x). */
+export function normalizeEvent(p = {}) {
+  const src = p.event || { name: p.eventName, multiplier: p.eventMultiplier, start: p.eventStart, end: p.eventEnd };
+  const start = src.start ? new Date(src.start) : null;
+  const end = src.end ? new Date(src.end) : null;
+  const multiplier = Math.min(5, Math.max(1, Number(src.multiplier) || 1));
+  if (!start || !end || isNaN(start) || isNaN(end) || end <= start || multiplier <= 1) return null;
+  return { name: String(src.name || "Double points").trim().slice(0, 40) || "Double points", multiplier, start: start.toISOString(), end: end.toISOString() };
+}
+
+/** The event running at `at` (an order's time), or null. */
+export function activeEvent(program, at = new Date()) {
+  const e = normalizeEvent(program);
+  if (!e) return null;
+  const t = new Date(at);
+  return t >= new Date(e.start) && t < new Date(e.end) ? e : null;
+}
+
+/**
+ * Points for a paid order. Whole dollars only (no points for cents), times the member's tier multiplier, times a
+ * double-points event's multiplier when the order was placed during one.
+ */
+export function pointsForOrder(amount, program, lifetimeSpend = 0, at = null) {
   const p = normalizeProgram(program);
   const dollars = Math.floor(Math.max(0, Number(amount) || 0));
   const { tier } = tierFor(lifetimeSpend, p.tiers);
-  return Math.floor(dollars * p.pointsPerDollar * tier.multiplier);
+  const event = at ? activeEvent(p, at) : null;
+  return Math.floor(dollars * p.pointsPerDollar * tier.multiplier * (event ? event.multiplier : 1));
 }
 
 /**

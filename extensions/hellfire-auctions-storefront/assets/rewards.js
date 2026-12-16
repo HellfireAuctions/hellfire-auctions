@@ -207,6 +207,19 @@
       ".page .num{font-size:clamp(30px,5vw,46px);letter-spacing:-1px}" +
       ".cols{display:flex;gap:20px;flex-wrap:wrap}.cols>div{flex:1 1 380px;min-width:0;display:flex;flex-direction:column;gap:10px}" +
       ".btns{display:flex;gap:10px;flex-wrap:wrap}.btns .go{width:auto}" +
+      ".club{position:relative;overflow:hidden;display:flex;align-items:center;gap:22px;padding:22px 26px;border-radius:" + card + "px;color:#fff;text-decoration:none;" +
+      "background:radial-gradient(120% 140% at 0% 100%,#ffb21a55 0%,transparent 45%),linear-gradient(120deg,#1a0703 0%,#4a0f05 45%,#c2200a 100%);border:1px solid #ff6a1a66;box-shadow:0 18px 48px #ff3b1a33}" +
+      ".club img{width:150px;height:auto;flex:none;filter:drop-shadow(0 10px 18px rgba(0,0,0,.45))}" +
+      ".club .ct{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1}" +
+      ".club .ey{font-size:12px;letter-spacing:1.6px;text-transform:uppercase;font-weight:800;color:#ffcf4a}" +
+      ".club .tt{font-family:" + HF + ";font-weight:800;font-size:clamp(24px,3.4vw,34px);line-height:1.05;margin:0;color:#fff}" +
+      ".club ul{margin:2px 0 4px;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:15px;color:#ffe9dc}" +
+      ".club li::before{content:'\\2605';color:#ffcf4a;margin-right:8px}" +
+      ".club .cb{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;background:linear-gradient(90deg,#ff7a1a,#ffb21a);color:#1a0703;font:800 16px " + F + ";padding:12px 22px;border-radius:999px;box-shadow:0 8px 22px #ff7a1a66}" +
+      ".club:hover .cb{filter:brightness(1.08)}" +
+      ".club.sm{padding:14px 16px;gap:12px}.club.sm img{width:78px}.club.sm .tt{font-size:20px}.club.sm ul{font-size:13px}.club.sm .cb{font-size:14px;padding:10px 16px}" +
+      "@media (max-width:560px){.club{flex-direction:column;text-align:center;align-items:center}.club .cb{align-self:center}.club ul{align-items:center}}" +
+      "@media (prefers-reduced-motion:no-preference){.club img{animation:bob 3.2s ease-in-out infinite}}@keyframes bob{50%{transform:translateY(-6px) rotate(-2deg)}}" +
       "@media (prefers-reduced-motion:no-preference){.panel{animation:in .2s ease-out}}@keyframes in{from{opacity:0;transform:translateY(8px)}}";
   }
 
@@ -335,10 +348,22 @@
       '</select></div><button class="go" data-act="birthday">Save my birthday</button><div class="muted" id="bmsg" role="status"></div></div>';
   }
 
+  function clubCard(d, small) {
+    if (!d.club || !d.club.url) return "";
+    var x = String(d.club.multiplier || 2).replace(/\.0+$/, "");
+    return '<a class="club' + (small ? " sm" : "") + '" href="' + esc(d.club.url) + '" target="_blank" rel="noopener">' +
+      (cfg.mascot ? '<img src="' + esc(cfg.mascot) + '" alt="" width="150" height="159" loading="lazy">' : "") +
+      '<div class="ct"><div class="ey">Members only</div><p class="tt">Join The Hellfire Club</p><ul>' +
+      "<li>Live coral deal drops you won't see anywhere else</li>" +
+      "<li><b>" + x + "x points</b> on everything you buy in the Club</li>" +
+      (small ? "" : "<li>$1 to join, and it comes off your first order</li>") +
+      '</ul><span class="cb">Join the Club \u2192</span></div></a>';
+  }
+
   function renderPage() {
     var d = data, o = d.look || null;
     var h = "<style>" + css(look, o) + '</style><div class="page"><div class="top">' + hero(d, true) +
-      (d.signedIn && d.earn.streak ? streakCard(d) : "") + "</div>" +
+      (d.signedIn && d.earn.streak ? streakCard(d) : "") + "</div>" + clubCard(d, false) +
       '<div id="hf-earn"><h2 class="h">Ways to earn</h2>' + earnCards(d) + "</div>" +
       '<div class="cols"><div><h2 class="h">Tiers</h2>' + tiersList(d) + "</div>" +
       (d.signedIn ? "<div><h2 class=\"h\">Recent activity</h2>" + activity(d) + "</div>" : "") + "</div>";
@@ -356,6 +381,7 @@
     if (open) {
       h += '<div class="panel" role="dialog" aria-label="Rewards"><button class="x" aria-label="Close" data-act="close">&times;</button>' + hero(d, false);
       if (d.signedIn) h += cashIn(d) + streakCard(d) + referralCard(d) + shareCard(d) + birthdayCard(d);
+      if (d.club) h += '<div class="sec">' + clubCard(d, true) + "</div>";
       h += '<div class="sec"><p class="h st">Ways to earn</p>' + earnCards(d) + "</div>";
       if (d.signedIn && d.history && d.history.length) h += '<div class="sec"><p class="h st">Recent activity</p>' + activity(d) + "</div>";
       h += '<div class="sec"><a class="go ghost" href="' + esc(PAGE_URL) + '">Open my rewards page</a></div></div>';

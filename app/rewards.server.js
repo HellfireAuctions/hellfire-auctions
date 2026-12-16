@@ -477,6 +477,10 @@ async function readMemberView(shop, customerId) {
       if (now >= end || start - now > 7 * 86400000) return null;
       return { ...e, live: now >= start };
     })(),
+    // The owner's Hellfire Club (only on the store it's linked to): a "Join the Club" card on the rewards page.
+    club: String(process.env.CLUB_SHOP || "onlyultrafrags.myshopify.com").toLowerCase() === shop.toLowerCase() && process.env.CLUB_SECRET
+      ? { url: process.env.CLUB_URL || "https://live.hellfirefrags.com/", multiplier: program.clubMultiplier || 2 }
+      : null,
     referral: member?.referralCode ? { code: member.referralCode, bonus: program.referralBonus, friend: program.friendBonus } : null,
     birthday: member ? { saved: Boolean(member.birthday), bonus: program.birthdayBonus } : null,
     tiers: program.tiers,

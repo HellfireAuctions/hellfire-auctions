@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { getProgram, saveProgram, manualAdjust } from "../rewards.server";
+import { getProgram, saveProgram, manualAdjust, ownerSetBirthday } from "../rewards.server";
 import { normalizeTiers, tierFor, spendCalculator } from "../rewards-core";
 import { REWARDS_SCOPES, rewardsAllowed, subscribeRewards, unsubscribeRewards } from "../rewards-shopify.server";
 
@@ -77,6 +77,13 @@ export const action = async ({ request }) => {
     if (r.spent) parts.push(`recorded a $${r.spent.toFixed(2)} purchase (+${r.earned.toLocaleString()} points)`);
     if (r.added) parts.push(`${r.added > 0 ? "added" : "removed"} ${Math.abs(r.added).toLocaleString()} points`);
     return { message: `Done: ${parts.join(" and ")} for ${r.who}. New balance: ${r.balance.toLocaleString()} points.` };
+  }
+
+  if (intent === "birthday") {
+    const r = await ownerSetBirthday(shop, admin, { email: form.get("email"), month: form.get("month"), day: form.get("day") });
+    if (!r.ok) return { error: r.error };
+    const fmt = (b) => new Date(`2000-${b}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+    return { message: `Birthday for ${r.who} set to ${fmt(r.birthday)}${r.before ? ` (was ${fmt(r.before)})` : ""}. The bonus still pays at most once a year.` };
   }
 
   if (intent === "save") {
@@ -257,6 +264,25 @@ export default function Rewards() {
           </div>
           <s-text-field label="Note the customer sees" name="note" maxLength="80" placeholder="e.g. Instagram giveaway winner" />
           <div><s-button type="submit" variant="primary" disabled={busy}>Save</s-button></div>
+        </Form>
+      </s-section>
+
+      <s-section heading="Change a customer's birthday">
+        <s-paragraph>
+          Customers can save their birthday once and can't change it. If someone made a mistake, change it here.
+          The birthday bonus still pays at most once a year, so a change can't pay twice.
+        </s-paragraph>
+        <Form method="post" style={{ display: "grid", gap: 12, maxWidth: 720 }}>
+          <input type="hidden" name="intent" value="birthday" />
+          <s-email-field label="Customer's email" name="email" required />
+          <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
+            <s-select label="Month" name="month">
+              {["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+                .map((m, i) => <s-option key={m} value={String(i + 1)}>{m}</s-option>)}
+            </s-select>
+            <s-number-field label="Day" name="day" min="1" max="31" required />
+          </div>
+          <div><s-button type="submit" disabled={busy}>Save birthday</s-button></div>
         </Form>
       </s-section>
 

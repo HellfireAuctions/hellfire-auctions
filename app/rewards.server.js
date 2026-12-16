@@ -232,6 +232,29 @@ export async function manualAdjust(shop, admin, { email, points, purchase, note 
   return { ok: true, who: customer.name || customer.email, added: pts, earned, spent, balance: member?.points || 0 };
 }
 
+/**
+ * Only the store owner can change a birthday once it's saved. The bonus still pays at most once a calendar year
+ * (its ledger key is the year), so a change can never pay twice in the same year.
+ */
+export async function ownerSetBirthday(shop, admin, { email, month, day }) {
+  const birthday = cleanBirthday(month, day);
+  if (!birthday) return { ok: false, error: "Pick a real date." };
+  const clean = String(email || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return { ok: false, error: "Enter the customer's email address." };
+  const res = await admin.graphql(FIND_CUSTOMER, { variables: { q: `email:"${clean.replace(/"/g, "")}"` } });
+  const found = ((await res.json())?.data?.customers?.nodes || []).find((c) => String(c.email || "").toLowerCase() === clean);
+  if (!found) return { ok: false, error: `No customer with the email ${clean} in your store.` };
+  const member = await prisma.rewardsMember.upsert({
+    where: { shop_customerId: { shop, customerId: found.id } },
+    create: { shop, customerId: found.id, email: found.email }, update: {},
+  });
+  // Owner-approved: no 30-day wait (the once-a-year limit still applies).
+  const setAt = new Date(Date.now() - 31 * 86400000);
+  await prisma.rewardsMember.update({ where: { id: member.id }, data: { birthday, birthdaySetAt: setAt } });
+  forgetViews(shop, found.id);
+  return { ok: true, who: [found.firstName, found.lastName].filter(Boolean).join(" ") || found.email, birthday, before: member.birthday };
+}
+
 /** Saved once by the customer. Changing it later isn't allowed (so it can't be moved to collect twice). */
 export async function setBirthday(shop, customerId, month, day) {
   const birthday = cleanBirthday(month, day);

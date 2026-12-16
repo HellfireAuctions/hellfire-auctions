@@ -42,37 +42,79 @@
   if (off && Date.now() - off.t < 6 * 3600 * 1000 && !cfg.designMode && !document.getElementById("hellfire-rewards-page")) return;
 
   // ---------- read the store's look ----------
-  function visible(el) { var r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; }
-  function solid(c) { return c && c !== "transparent" && !/rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0\s*\)/.test(c); }
+  // Read what shoppers actually SEE, not the page's base settings: many themes (Dawn and its family) leave the page
+  // white and paint each section in its own color scheme, so the visible background, text and the store's brand color
+  // are taken from the sections on screen, and the brand color is the most colorful one in use (links, buttons, prices).
+  function visible(el) { var r = el.getBoundingClientRect(); return r.width > 40 && r.height > 14 && r.bottom > 0 && r.top < innerHeight * 2; }
+  function rgb(c) { var m = String(c || "").match(/[\d.]+/g); if (!m || m.length < 3) return null; var a = m.length > 3 ? Number(m[3]) : 1; return a < 0.5 ? null : [Number(m[0]), Number(m[1]), Number(m[2])]; }
+  function solid(c) { return Boolean(rgb(c)); }
   function lum(c) {
-    var m = String(c).match(/\d+(\.\d+)?/g); if (!m) return 1;
-    var v = m.slice(0, 3).map(function (x) { x = x / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    var v = rgb(c); if (!v) return 1;
+    v = v.map(function (x) { x = x / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
     return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+  function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+  function chroma(c) { var v = rgb(c); if (!v) return 0; return (Math.max(v[0], v[1], v[2]) - Math.min(v[0], v[1], v[2])) / 255; }
+  function bgOf(el) {
+    for (var e = el; e && e !== document.documentElement; e = e.parentElement) {
+      var b = getComputedStyle(e).backgroundColor; if (solid(b)) return b;
+    }
+    var h = getComputedStyle(document.documentElement).backgroundColor;
+    return solid(h) ? h : (solid(getComputedStyle(document.body).backgroundColor) ? getComputedStyle(document.body).backgroundColor : "rgb(255,255,255)");
   }
   function readLook() {
     var body = getComputedStyle(document.body);
-    var heading = document.querySelector("h1,h2,.h1,.h2");
-    var hs = heading ? getComputedStyle(heading) : body;
-    var btn = null, cands = document.querySelectorAll("button[type=submit], .button--primary, .btn--primary, .button, .btn, a.button, [name=add]");
-    for (var i = 0; i < cands.length && i < 60; i++) {
-      var s = getComputedStyle(cands[i]);
-      if (visible(cands[i]) && solid(s.backgroundColor) && Math.abs(lum(s.backgroundColor) - lum(body.backgroundColor || "#fff")) > 0.08) { btn = s; break; }
+    // 1) the background most of the screen really shows (sampled down the middle and sides)
+    var votes = {}, best = null, bestN = 0;
+    [[0.5, 0.25], [0.5, 0.5], [0.5, 0.75], [0.15, 0.4], [0.85, 0.6], [0.3, 0.9], [0.7, 0.15]].forEach(function (p) {
+      var el = document.elementFromPoint(innerWidth * p[0], innerHeight * p[1]);
+      if (!el || (el.id && /hellfire-rewards/.test(el.id))) return;
+      var b = bgOf(el); votes[b] = (votes[b] || 0) + 1;
+      if (votes[b] > bestN) { bestN = votes[b]; best = b; }
+    });
+    var bg = best || bgOf(document.querySelector("main") || document.body);
+    // 2) text color: a paragraph or heading sitting on that background
+    var text = body.color, txtEl = null, ps = document.querySelectorAll("main p, main h1, main h2, main h3, footer p, p, h2");
+    for (var i = 0; i < ps.length && i < 80; i++) {
+      if (visible(ps[i]) && bgOf(ps[i]) === bg && contrast(getComputedStyle(ps[i]).color, bg) > 3) { txtEl = ps[i]; break; }
     }
-    var bg = solid(body.backgroundColor) ? body.backgroundColor : "#ffffff";
-    var link = document.querySelector("main a, a");
-    var accent = btn ? btn.backgroundColor : (link ? getComputedStyle(link).color : "#111111");
+    if (txtEl) text = getComputedStyle(txtEl).color;
+    if (!rgb(text) || contrast(text, bg) < 3) text = lum(bg) < 0.25 ? "rgb(243,236,232)" : "rgb(20,20,20)";
+    var v = rgb(text); text = "rgb(" + v.join(",") + ")"; // drop any see-through, the panel needs crisp text
+    // 3) brand color: the most colorful color the store uses that stands out on that background
+    var cands = [], btn = null;
+    var sel = "header a, nav a, .header a, .menu a, a.button, .button, .btn, button[type=submit], [name=add], .price, .price-item, .badge, .announcement-bar a, .announcement-bar, main a, h1, h2";
+    var els = document.querySelectorAll(sel);
+    for (var k = 0; k < els.length && k < 160; k++) {
+      var el = els[k]; if (!visible(el) || (el.closest && el.closest("#hellfire-rewards"))) continue;
+      var s = getComputedStyle(el), under = bgOf(el.parentElement || el);
+      if (solid(s.backgroundColor) && s.backgroundColor !== under) {
+        cands.push({ c: s.backgroundColor, on: s.color, btn: s, score: chroma(s.backgroundColor) * 2 + (contrast(s.backgroundColor, bg) > 1.6 ? 0.4 : 0) });
+      }
+      if (rgb(s.color) && contrast(s.color, bg) > 2.2) cands.push({ c: s.color, score: chroma(s.color) * 2 + 0.1 });
+    }
+    cands.sort(function (a, b) { return b.score - a.score; });
+    var pick = cands[0] && chroma(cands[0].c) > 0.25 ? cands[0] : null;
+    for (var j = 0; j < cands.length; j++) if (cands[j].btn) { btn = cands[j].btn; break; }
+    var accent = pick ? pick.c : (btn ? btn.backgroundColor : text);
+    var av = rgb(accent); accent = "rgb(" + av.join(",") + ")";
+    var onAccent = lum(accent) > 0.35 ? "rgb(22,12,8)" : "rgb(255,255,255)";
+    // 4) fonts and button shape
+    var heading = document.querySelector("main h1, main h2, h1, h2, .h1, .h2");
+    var hs = heading ? getComputedStyle(heading) : body;
+    var btnEl = btn || null;
     return {
       font: body.fontFamily || "system-ui, sans-serif",
       headingFont: hs.fontFamily || body.fontFamily,
-      headingWeight: hs.fontWeight || "700",
-      text: body.color || "#111",
-      bg: bg,
+      headingWeight: Math.max(600, Number(hs.fontWeight) || 700),
+      text: text,
+      bg: "rgb(" + rgb(bg).join(",") + ")",
       dark: lum(bg) < 0.25,
       accent: accent,
-      onAccent: btn ? btn.color : (lum(accent) < 0.4 ? "#fff" : "#111"),
-      radius: btn ? btn.borderRadius : "8px",
-      transform: btn ? btn.textTransform : "none",
-      letter: btn ? btn.letterSpacing : "normal",
+      onAccent: onAccent,
+      radius: btnEl ? btnEl.borderRadius : "10px",
+      transform: btnEl ? btnEl.textTransform : "none",
+      letter: btnEl ? btnEl.letterSpacing : "normal",
     };
   }
 

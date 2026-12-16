@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { getProgram, saveProgram } from "../rewards.server";
+import { getProgram, saveProgram, manualAdjust } from "../rewards.server";
 import { normalizeTiers, tierFor, spendCalculator } from "../rewards-core";
 import { REWARDS_SCOPES, rewardsAllowed, subscribeRewards, unsubscribeRewards } from "../rewards-shopify.server";
 
@@ -66,6 +66,17 @@ export const action = async ({ request }) => {
     await unsubscribeRewards(admin).catch(() => {});
     await saveProgram(shop, { ...program, enabled: false });
     return { message: "Rewards are off. Customers keep the points they have; nothing new is earned until you turn it back on." };
+  }
+
+  if (intent === "adjust") {
+    const r = await manualAdjust(shop, admin, {
+      email: form.get("email"), points: form.get("points"), purchase: form.get("purchase"), note: form.get("note"),
+    });
+    if (!r.ok) return { error: r.error };
+    const parts = [];
+    if (r.spent) parts.push(`recorded a $${r.spent.toFixed(2)} purchase (+${r.earned.toLocaleString()} points)`);
+    if (r.added) parts.push(`${r.added > 0 ? "added" : "removed"} ${Math.abs(r.added).toLocaleString()} points`);
+    return { message: `Done: ${parts.join(" and ")} for ${r.who}. New balance: ${r.balance.toLocaleString()} points.` };
   }
 
   if (intent === "save") {
@@ -228,6 +239,23 @@ export default function Rewards() {
           {rows.length < MAX_TIERS ? (
             <div><s-button onClick={addTier}>+ Add a tier</s-button></div>
           ) : null}
+          <div><s-button type="submit" variant="primary" disabled={busy}>Save</s-button></div>
+        </Form>
+      </s-section>
+
+      <s-section heading="Add points by hand">
+        <s-paragraph>
+          For giveaways, fixes, or purchases made off the site (in person, at a show). The customer needs an account
+          in your store. Use a minus number to take points away.
+        </s-paragraph>
+        <Form method="post" style={{ display: "grid", gap: 12, maxWidth: 720 }}>
+          <input type="hidden" name="intent" value="adjust" />
+          <s-email-field label="Customer's email" name="email" required />
+          <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+            <s-number-field label="Points to add (or remove)" name="points" step="1" details="Giveaways and fixes. Doesn't change their tier" />
+            <s-number-field label="Off-site purchase ($)" name="purchase" min="0" step="0.01" prefix="$" details="Earns points at their tier's rate and counts toward their tier" />
+          </div>
+          <s-text-field label="Note the customer sees" name="note" maxLength="80" placeholder="e.g. Instagram giveaway winner" />
           <div><s-button type="submit" variant="primary" disabled={busy}>Save</s-button></div>
         </Form>
       </s-section>

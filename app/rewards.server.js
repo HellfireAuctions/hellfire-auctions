@@ -190,6 +190,48 @@ export async function claimShare(shop, customerId, now = new Date()) {
   return { ok: true, points: r.member.points, earned: program.shareBonus };
 }
 
+const FIND_CUSTOMER = `#graphql
+query FindCustomer($q: String!) {
+  customers(first: 2, query: $q) { nodes { id email firstName lastName } }
+}`;
+
+/**
+ * The store owner adds or removes points by hand (giveaways, fixes), or records a purchase made off the site.
+ * Hand-given points never move a tier; an off-site purchase earns at the customer's tier rate and counts toward
+ * their tier, like an online order. Every entry is in the ledger with the owner's note.
+ */
+export async function manualAdjust(shop, admin, { email, points, purchase, note }) {
+  const program = await getProgram(shop);
+  const clean = String(email || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return { ok: false, error: "Enter the customer's email address." };
+  const pts = Math.trunc(Number(points) || 0);
+  const spent = Math.round(Math.max(0, Number(purchase) || 0) * 100) / 100;
+  if (!pts && !spent) return { ok: false, error: "Enter points to add or remove, or an off-site purchase amount." };
+  if (Math.abs(pts) > 1_000_000 || spent > 1_000_000) return { ok: false, error: "That number is too big." };
+  const res = await admin.graphql(FIND_CUSTOMER, { variables: { q: `email:"${clean.replace(/"/g, "")}"` } });
+  const found = ((await res.json())?.data?.customers?.nodes || []).find((c) => String(c.email || "").toLowerCase() === clean);
+  if (!found) return { ok: false, error: `No customer with the email ${clean} in your store. They need a customer account first.` };
+  const customer = { id: found.id, email: found.email, name: [found.firstName, found.lastName].filter(Boolean).join(" ") || null };
+  const why = String(note || "").trim().slice(0, 80);
+  const ref = `${found.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  let earned = 0;
+  if (spent) {
+    const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: found.id } } });
+    earned = pointsForOrder(spent, program, member?.lifetimeSpend || 0);
+    const r = await applyPoints(shop, customer, {
+      delta: earned, kind: "manual-purchase", refId: ref, amount: spent, spend: spent,
+      note: why || `In-person purchase ($${spent.toFixed(2)})`,
+    });
+    if (!r.applied) return { ok: false, error: "That wasn't saved. Please try again." };
+  }
+  if (pts) {
+    const r = await applyPoints(shop, customer, { delta: pts, kind: "adjust", refId: `${ref}:pts`, note: why || (pts > 0 ? "Bonus points" : "Points removed") });
+    if (!r.applied) return { ok: false, error: "That wasn't saved. Please try again." };
+  }
+  const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: found.id } } });
+  return { ok: true, who: customer.name || customer.email, added: pts, earned, spent, balance: member?.points || 0 };
+}
+
 /** Saved once by the customer. Changing it later isn't allowed (so it can't be moved to collect twice). */
 export async function setBirthday(shop, customerId, month, day) {
   const birthday = cleanBirthday(month, day);

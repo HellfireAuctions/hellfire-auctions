@@ -30,6 +30,35 @@ function addressInput(a, fallbackName) {
   return out.address1 ? out : null;
 }
 
+// A Club order cancelled in the Club: cancel its $0 Shopify order too. Needs the optional write_orders permission
+// (the owner allows it once on the Rewards page). No email to the buyer, nothing restocked (Club items aren't store stock).
+const CANCEL = `#graphql
+  mutation ClubOrderCancel($id: ID!, $note: String) {
+    orderCancel(orderId: $id, reason: OTHER, restock: false, notifyCustomer: false, staffNote: $note) {
+      job { id } orderCancelUserErrors { field message code }
+    }
+  }`;
+export async function cancelClubOrder(shop, body) {
+  const code = clip(body.code, 20);
+  const id = clip(body.orderId, 80);
+  if (!/^gid:\/\/shopify\/Order\/\d+$/.test(id)) return { ok: false, error: "bad order" };
+  const { unauthenticated } = await import("./shopify.server.js");
+  const { admin } = await unauthenticated.admin(shop);
+  let r;
+  try {
+    r = await (await admin.graphql(CANCEL, { variables: { id, note: `Cancelled in the Hellfire Club (${code})` } })).json();
+  } catch (e) {
+    const msg = String(e?.message || e);
+    if (/access|scope|permission|denied/i.test(msg)) return { ok: false, error: "needs permission" };
+    throw e;
+  }
+  const errs = (r?.errors || []).map((e) => e.message).concat((r?.data?.orderCancel?.orderCancelUserErrors || []).map((e) => e.message));
+  if (errs.some((m) => /access|scope|permission|denied/i.test(m))) return { ok: false, error: "needs permission" };
+  if (errs.some((m) => /already.*cancel/i.test(m))) return { ok: true, already: true };
+  if (errs.length) return { ok: false, error: errs.join(", ").slice(0, 200) };
+  return { ok: true };
+}
+
 export async function makeClubOrder(shop, body) {
   const code = clip(body.code, 20);
   if (!/^HF-[A-Z0-9]{4}$/.test(code)) return { ok: false, error: "bad code" };

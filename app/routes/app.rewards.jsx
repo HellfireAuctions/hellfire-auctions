@@ -44,6 +44,8 @@ export const loader = async ({ request }) => {
     redeemedDollars,
     // The Hellfire Club (the owner's own Cash App sales) sends its paid orders to one store's rewards.
     clubShop: String(process.env.CLUB_SHOP || "onlyultrafrags.myshopify.com").toLowerCase() === session.shop.toLowerCase(),
+    // Club orders cancelled in the Club cancel their $0 Shopify order too, once the owner allows it (write_orders)
+    clubCancel: granted.includes("write_orders"),
   };
 };
 
@@ -124,7 +126,18 @@ export const action = async ({ request }) => {
 const box = { border: "1px solid #e3e3e3", borderRadius: 12, padding: 16, background: "#fff", display: "grid", gap: 12 };
 
 export default function Rewards() {
-  const { program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop } = useLoaderData();
+  const { program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop, clubCancel } = useLoaderData();
+  const [cancelAsk, setCancelAsk] = useState(null);
+  async function allowClubCancel() {
+    setCancelAsk("asking");
+    try {
+      // eslint-disable-next-line no-undef
+      const res = await shopify.scopes.request(["write_orders"]);
+      setCancelAsk(res?.result === "granted-all" ? "granted" : "Not allowed. Nothing was changed.");
+    } catch (e) {
+      setCancelAsk("Shopify couldn't show the permission request: " + (e?.message || e));
+    }
+  }
   const result = useActionData();
   const nav = useNavigation();
   const submit = useSubmit();
@@ -288,6 +301,20 @@ export default function Rewards() {
                 <s-option value="2">Double points (2x)</s-option>
                 <s-option value="3">Triple points (3x)</s-option>
               </s-select>
+            ) : null}
+            {clubShop ? (
+              <div style={box}>
+                <s-text type="strong">Hellfire Club orders in Shopify</s-text>
+                {clubCancel || cancelAsk === "granted" ? (
+                  <s-paragraph>✅ On. When you cancel a Club order in the Club, its $0 Shopify order is cancelled too (no email to the buyer).</s-paragraph>
+                ) : (
+                  <>
+                    <s-paragraph>Let a Club order you cancel in the Club also cancel its $0 Shopify order, so you don't have to cancel it here by hand. Shopify asks you once.</s-paragraph>
+                    <s-button type="button" onClick={allowClubCancel} disabled={cancelAsk === "asking" || undefined}>Allow cancelling Club orders</s-button>
+                    {cancelAsk && cancelAsk !== "asking" ? <s-paragraph>{cancelAsk}</s-paragraph> : null}
+                  </>
+                )}
+              </div>
             ) : null}
           </div>
 

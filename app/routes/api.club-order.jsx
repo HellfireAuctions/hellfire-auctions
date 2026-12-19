@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { makeClubOrder } from "../club-order.server";
+import { makeClubOrder, cancelClubOrder } from "../club-order.server";
 
 // The Hellfire Club (live.hellfirefrags.com) sends a paid order here, and this makes the matching $0 Shopify order so
 // the owner can print the label in Shopify. Server to server only, signed with CLUB_SECRET like /api/club-points:
@@ -20,11 +20,11 @@ export const action = async ({ request }) => {
   let body;
   try { body = JSON.parse(raw); } catch { return Response.json({ ok: false }, { status: 400 }); }
   if (Math.abs(Date.now() - Number(body.sentAt || 0)) > 10 * 60_000) return Response.json({ ok: false, error: "too old" }, { status: 400 });
-  if (body.action !== "create") return Response.json({ ok: false, error: "unknown action" }, { status: 400 });
+  if (body.action !== "create" && body.action !== "cancel") return Response.json({ ok: false, error: "unknown action" }, { status: 400 });
 
   const shop = String(process.env.CLUB_SHOP || "onlyultrafrags.myshopify.com").toLowerCase();
   try {
-    const result = await makeClubOrder(shop, body);
+    const result = body.action === "cancel" ? await cancelClubOrder(shop, body) : await makeClubOrder(shop, body);
     console.log("[CLUB ORDER]", JSON.stringify({ code: body.code, ...result }));
     return Response.json(result, { status: result.ok ? 200 : 422 });
   } catch (e) {

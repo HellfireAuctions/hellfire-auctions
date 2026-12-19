@@ -50,7 +50,7 @@ const PLANS = [
       "Outbid and \u201C1 hour left\u201D emails to bidders",
       "Watch lists and \u201Cremind me\u201D emails for shoppers",
       "Unpaid-winner reminders and \u201CSorry, you didn't win\u201D emails",
-      "\u201CSold\u201D and \u201Cauction ended\u201D summary emails to you",
+      "\u201CSold\u201D summary emails to you",
     ],
   },
   {

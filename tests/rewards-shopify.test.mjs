@@ -35,12 +35,12 @@ function fakeAdmin(existing) {
   };
 }
 
-test("subscribes both topics once, to our own address", async () => {
+test("subscribes all three topics once, to our own address", async () => {
   const a = fakeAdmin([]);
   const r = await subscribeRewards(a);
   assert.equal(r.ok, true);
   const creates = a.calls.filter((c) => c.q === "create");
-  assert.deepEqual(creates.map((c) => c.variables.topic), ["ORDERS_PAID", "REFUNDS_CREATE"]);
+  assert.deepEqual(creates.map((c) => c.variables.topic), ["ORDERS_PAID", "REFUNDS_CREATE", "ORDERS_FULFILLED"]);
   assert.equal(creates[0].variables.sub.uri, "https://app.example.com/webhooks/rewards");
 });
 
@@ -50,7 +50,7 @@ test("no duplicates when already subscribed; other apps' hooks ignored", async (
     { id: "2", topic: "REFUNDS_CREATE", uri: "https://someone-else.com/hook" },
   ]);
   await subscribeRewards(a);
-  assert.deepEqual(a.calls.filter((c) => c.q === "create").map((c) => c.variables.topic), ["REFUNDS_CREATE"]);
+  assert.deepEqual(a.calls.filter((c) => c.q === "create").map((c) => c.variables.topic), ["REFUNDS_CREATE", "ORDERS_FULFILLED"]);
   const b = fakeAdmin([
     { id: "1", topic: "ORDERS_PAID", uri: "https://app.example.com/webhooks/rewards" },
     { id: "2", topic: "REFUNDS_CREATE", uri: "https://someone-else.com/hook" },

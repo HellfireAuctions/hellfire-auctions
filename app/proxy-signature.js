@@ -11,6 +11,8 @@ export function validSignature(search, secret, nowSec = Date.now() / 1000) {
   const signature = params.get("signature");
   if (!signature) return false;
   params.delete("signature");
+  // A name containing "=" would make two different requests build the same message; refuse it.
+  for (const key of params.keys()) if (key.includes("=")) return false;
   const grouped = {};
   for (const [key, value] of params.entries()) (grouped[key] ||= []).push(value);
   const message = Object.keys(grouped).sort().map((key) => `${key}=${grouped[key].join(",")}`).join("");

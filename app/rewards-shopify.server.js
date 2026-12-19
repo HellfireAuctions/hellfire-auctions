@@ -12,7 +12,8 @@ export function rewardsAllowed(shop) {
   const list = String(process.env.REWARDS_SHOPS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   return list.includes("all") || list.includes(String(shop || "").toLowerCase());
 }
-const TOPICS = ["ORDERS_PAID", "REFUNDS_CREATE"];
+// ORDERS_FULFILLED: a Hellfire Club order fulfilled in Shopify (label bought) tells the Club it shipped; the Club gives the points then.
+const TOPICS = ["ORDERS_PAID", "REFUNDS_CREATE", "ORDERS_FULFILLED"];
 
 function callbackUrl() {
   return `${String(process.env.SHOPIFY_APP_URL || "").replace(/\/$/, "")}/webhooks/rewards`;

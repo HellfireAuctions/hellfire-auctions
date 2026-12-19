@@ -59,6 +59,44 @@ export async function cancelClubOrder(shop, body) {
   return { ok: true };
 }
 
+// A Club order fulfilled in Shopify: tell the Club (signed with CLUB_SECRET) so it marks the order shipped and gives the
+// points. Shopify sends the buyer its own shipping email, so the Club doesn't send another.
+export async function clubOrderShipped(order) {
+  const tags = String(order?.tags || "").split(",").map((t) => t.trim());
+  if (!tags.includes("Hellfire Club")) return null;
+  const code = tags.find((t) => /^HF-[A-Z0-9]{4}$/.test(t));
+  if (!code) return null;
+  const secret = process.env.CLUB_SECRET || "";
+  if (secret.length < 32) return { code, ok: false, error: "not set up" };
+  const f = (order.fulfillments || []).find((x) => x.tracking_number) || (order.fulfillments || [])[0] || {};
+  const raw = JSON.stringify({
+    code,
+    tracking: clip(f.tracking_number || (f.tracking_numbers || [])[0], 60),
+    carrier: clip(f.tracking_company, 40),
+    sentAt: Date.now(),
+  });
+  const sig = (await import("node:crypto")).createHmac("sha256", secret).update(raw).digest("hex");
+  const url = (process.env.CLUB_URL || "https://live.hellfirefrags.com").replace(/\/+$/, "") + "/api/club/shipped";
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-hf-signature": sig }, body: raw });
+  if (res.status >= 500) throw new Error("club " + res.status); // Shopify retries the webhook
+  return { code, ...(await res.json().catch(() => ({}))) };
+}
+
+// The order-fulfilled notice is part of the rewards subscriptions; make sure this store has it (once per app start).
+let hooksChecked = false;
+async function ensureShippedHook(admin) {
+  if (hooksChecked) return;
+  hooksChecked = true;
+  try {
+    const { subscribeRewards } = await import("./rewards-shopify.server.js");
+    const r = await subscribeRewards(admin);
+    if (!r.ok) console.error("[CLUB ORDER] shipped notice:", r.errors.join("; "));
+  } catch (e) {
+    hooksChecked = false;
+    console.error("[CLUB ORDER] shipped notice failed", e?.message || e);
+  }
+}
+
 export async function makeClubOrder(shop, body) {
   const code = clip(body.code, 20);
   if (!/^HF-[A-Z0-9]{4}$/.test(code)) return { ok: false, error: "bad code" };
@@ -70,6 +108,7 @@ export async function makeClubOrder(shop, body) {
   const { unauthenticated } = await import("./shopify.server.js");
   const { admin } = await unauthenticated.admin(shop);
   const gql = async (query, variables) => (await admin.graphql(query, { variables })).json();
+  await ensureShippedHook(admin);
 
   // made before? (same Club order sent twice)
   const found = await gql(ORDER_OF, { q: `tag:'${code}'` });

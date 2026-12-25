@@ -356,7 +356,7 @@
       '<div class="ct"><div class="ey">Members only</div><p class="tt">Join The Hellfire Club</p><ul>' +
       "<li>Live coral deal drops you won't see anywhere else</li>" +
       "<li><b>" + x + "x points</b> on everything you buy in the Club</li>" +
-      (small ? "" : "<li>$1 to join, and it comes off your first order</li>") +
+      (small ? "" : "<li>Free to join. All payments are made through Cash App</li>") +
       '</ul><span class="cb">Join the Club \u2192</span></div></a>';
   }
 

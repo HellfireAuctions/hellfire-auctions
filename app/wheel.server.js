@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import prisma from "./db.server.js";
 import { applyPoints, forgetViews, getProgram } from "./rewards.server.js";
 import {
-  cleanOdds, pickPrize, slices, cleanCode, isFirstOrder, DEFAULT_ODDS, POINTS_PRIZE, CREDIT_PRIZE, PERCENT_PRIZE,
+  cleanOdds, pickPrize, segments, cleanCode, isFirstOrder, DEFAULT_ODDS, POINTS_PRIZE, CREDIT_PRIZE, PERCENT_PRIZE,
 } from "./wheel-core.js";
 
 export const WHEEL_SCOPES = ["write_discounts", "write_orders"];
@@ -167,7 +167,7 @@ async function deliver(shop, spin, admin, order) {
 export async function wheelView(shop, spin) {
   const [wheel, program] = await Promise.all([getWheel(shop), getProgram(shop)]);
   return {
-    slices: slices(wheel.odds).map(({ key, label, win, color, ink, from, size }) => ({ key, label, win, color, ink, from, size })),
+    slices: segments(wheel.odds),
     result: spin?.prize ? resultFor(spin, program) : null,
   };
 }

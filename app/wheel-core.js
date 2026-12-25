@@ -35,6 +35,20 @@ export function slices(odds) {
   });
 }
 
+/**
+ * The same chances cut into more, smaller slices so the wheel looks full (a prize's slices still add up to exactly its
+ * chance). The grand prize always stays in one piece, at the top.
+ */
+export function segments(odds) {
+  const left = slices(odds).map((s) => ({ key: s.key, chance: s.chance, parts: s.key === "grand" ? 1 : Math.max(1, Math.round(s.chance / 0.09)), used: 0 }));
+  const order = [];
+  const grand = left.find((s) => s.key === "grand");
+  if (grand) { order.push(grand); grand.used = 1; }
+  for (let round = 0; round < 12; round++) for (const s of left) if (s.used < s.parts) { s.used += 1; order.push(s); }
+  let at = 0;
+  return order.map((s) => { const size = (s.chance / s.parts) * 360; const out = { key: s.key, from: at, size }; at += size; return out; });
+}
+
 /** `roll` is a number from 0 up to (not including) 1. */
 export function pickPrize(odds, roll) {
   const list = slices(odds);

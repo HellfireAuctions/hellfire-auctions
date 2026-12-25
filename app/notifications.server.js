@@ -1118,3 +1118,30 @@ export async function notifySpinPrize({ shop, spin }) {
     shopName: info.name || "your store",
   });
 }
+
+/** A customer bought 5 days in a row: their credit is on their account (or the owner has to add it by hand). */
+export async function notifyBuyStreak({ shop, who, rule, delivered }) {
+  if (!notificationsEnabled()) return;
+  const info = await rewardsShop(shop);
+  const money = `$${rule.credit.toFixed(2).replace(/\.00$/, "")}`;
+  const first = String(who.name || "").split(" ")[0];
+  if (who.email) {
+    await sendEmail({
+      to: who.email, subject: `You earned ${money}: ${rule.days} days in a row!`, heading: `${first ? first + ", y" : "Y"}ou did it. ${money} is yours.`,
+      lines: [
+        `You bought something ${rule.days} days in a row, so we're giving you ${money} in store credit. Thank you!`,
+        delivered ? "It's on your account now. Sign in with this email at checkout and it comes off your next order." : "We're adding it to your account by hand. You'll have it soon.",
+      ],
+      buttonLabel: "Back to the shop", buttonUrl: info.primaryDomain?.url || null,
+      shopName: info.name || shop, replyTo: info.contactEmail || info.email || undefined,
+    }).catch((e) => console.error("[BUY STREAK] email", e?.message || e));
+  }
+  const to = info.email || info.contactEmail;
+  if (delivered || !to) return;
+  await sendEmail({
+    to, subject: `Add ${money} store credit for ${who.name || who.email || "a customer"}`, heading: "A buying streak reward needs you",
+    lines: [`${who.name || "A customer"}${who.email ? ` (${who.email})` : ""} bought ${rule.days} days in a row and earned ${money} in store credit, but Shopify didn't accept it.`, "Open the customer below and add the store credit by hand."],
+    buttonLabel: "Open the customer", buttonUrl: `https://admin.shopify.com/store/${shop.replace(".myshopify.com", "")}/customers/${String(who.customerId).split("/").pop()}`,
+    shopName: info.name || "your store",
+  });
+}

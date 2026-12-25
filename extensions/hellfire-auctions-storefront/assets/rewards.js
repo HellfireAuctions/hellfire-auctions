@@ -266,6 +266,20 @@
     return h + "</div>";
   }
 
+  // Buy something 5 days in a row, get $5 back
+  function buyCard(d) {
+    var b = d.buy; if (!b) return "";
+    var cash = money(b.credit).replace(/\.00$/, ""), min = money(b.min).replace(/\.00$/, ""), c = d.signedIn ? b.count : 0, left = b.days - c, cells = "", say;
+    for (var i = 0; i < b.days; i++) cells += '<div class="wk' + (i < c || (d.signedIn && b.earned) ? " on" : "") + '">Day ' + (i + 1) + "</div>";
+    if (!d.signedIn) say = "Sign in to see your days.";
+    else if (b.earned) say = "You earned your " + cash + " this month. You can earn it again next month.";
+    else if (!c) say = "Buy something today to start.";
+    else if (b.doneToday) say = "Today counts! " + left + (left === 1 ? " more day" : " more days") + " in a row for " + cash + ". Come back tomorrow.";
+    else say = "Don't lose it: spend " + min + " or more today to make day " + (c + 1) + ".";
+    return '<div class="card sec"><p class="h st" style="margin:0">Buy ' + b.days + " days in a row, get " + '<span class="acc">' + cash + '</span></p><div class="muted" style="font-size:14px">Spend ' + min + " or more each day. " + cash +
+      ' in store credit goes on your account by itself.</div><div class="weeks" style="--n:' + b.days + '">' + cells + '</div><div style="font-size:14px;font-weight:600">' + say + "</div></div>";
+  }
+
   function streakCard(d) {
     if (!d.earn.streak || !d.signedIn) return "";
     var g = Math.max(1, Math.min(8, d.streak.goal || 4)), w = Math.min(g, d.streak.weeks || 0), cells = "";
@@ -279,6 +293,7 @@
     if (e.perDollar) out.push([n(e.perDollar) + " pt / " + money(1).replace(/\.00$/, ""), "Any order", "Shop or auction, every dollar counts."]);
     if (e.signup) out.push(["+" + n(e.signup), "Join", "Just for creating an account."]);
     if (e.win) out.push(["+" + n(e.win), "Win an auction", "On top of the points for paying."]);
+    if (d.buy) out.push([money(d.buy.credit).replace(/\.00$/, ""), "Buy " + d.buy.days + " days in a row", "Spend " + money(d.buy.min).replace(/\.00$/, "") + " or more each day. Store credit."]);
     if (e.streak) out.push(["+" + n(e.streak), g + "-week bid streak", "Bid " + g + " weeks in a row."]);
     if (e.referral) out.push(["+" + n(e.referral), "Refer a friend", "When their first order is paid."]);
     if (e.birthday) out.push(["+" + n(e.birthday), "Your birthday", "Every year, in your birthday month."]);
@@ -370,7 +385,7 @@
   function renderPage() {
     var d = data, o = d.look || null;
     var h = "<style>" + css(look, o) + '</style><div class="page"><div class="top">' + hero(d, true) +
-      (d.signedIn && d.earn.streak ? streakCard(d) : "") + "</div>" + spinCard(d) + clubCard(d, false) +
+      (d.signedIn && d.earn.streak ? streakCard(d) : "") + "</div>" + buyCard(d) + spinCard(d) + clubCard(d, false) +
       '<div id="hf-earn"><h2 class="h">Ways to earn</h2>' + earnCards(d) + "</div>" +
       '<div class="cols"><div><h2 class="h">Tiers</h2>' + tiersList(d) + "</div>" +
       (d.signedIn ? "<div><h2 class=\"h\">Recent activity</h2>" + activity(d) + "</div>" : "") + "</div>";
@@ -387,7 +402,7 @@
     var h = "<style>" + css(look, o) + '</style><div class="wrap">';
     if (open) {
       h += '<div class="panel" role="dialog" aria-label="Rewards"><button class="x" aria-label="Close" data-act="close">&times;</button>' + hero(d, false);
-      if (d.signedIn) h += spinCard(d) + cashIn(d) + streakCard(d) + referralCard(d) + shareCard(d) + birthdayCard(d);
+      if (d.signedIn) h += spinCard(d) + buyCard(d) + cashIn(d) + streakCard(d) + referralCard(d) + shareCard(d) + birthdayCard(d);
       if (d.club) h += '<div class="sec">' + clubCard(d, true) + "</div>";
       h += '<div class="sec"><p class="h st">Ways to earn</p>' + earnCards(d) + "</div>";
       if (d.signedIn && d.history && d.history.length) h += '<div class="sec"><p class="h st">Recent activity</p>' + activity(d) + "</div>";

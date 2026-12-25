@@ -6,6 +6,7 @@ import { getProgram, saveProgram, manualAdjust, ownerSetBirthday } from "../rewa
 import { normalizeTiers, tierFor, spendCalculator, tierProgress, normalizeEvent } from "../rewards-core";
 import { getWheel, recentSpins, saveWheel, wheelShop, WHEEL_SCOPES } from "../wheel.server";
 import { PRIZES, prizeOf, slices } from "../wheel-core";
+import { buyStreakShop, getBuyStreak, recentBuyStreaks, saveBuyStreak } from "../buy-streak.server";
 import { REWARDS_SCOPES, rewardsAllowed, subscribeRewards, unsubscribeRewards } from "../rewards-shopify.server";
 
 const MAX_TIERS = 8;
@@ -48,8 +49,16 @@ export const loader = async ({ request }) => {
         spins: spins.map((s) => ({ id: s.id, order: s.orderName, orderId: s.orderId.split("/").pop(), name: s.name, prize: s.prize ? prizeOf(s.prize)?.win || s.prize : null, delivered: s.delivered, at: s.createdAt })),
       })).catch((e) => { console.error("[WHEEL] settings", e?.message || e); return null; })
     : null;
+  // Buy 5 days in a row, get $5 (the owner's own store only)
+  const buy = buyStreakShop(shop)
+    ? await Promise.all([getBuyStreak(shop), recentBuyStreaks(shop)]).then(async ([rule, rows]) => {
+        const people = await prisma.rewardsMember.findMany({ where: { shop, customerId: { in: rows.map((r) => r.customerId) } }, select: { customerId: true, name: true, email: true } });
+        const who = Object.fromEntries(people.map((p) => [p.customerId, p.name || p.email]));
+        return { ...rule, recent: rows.map((r) => ({ id: r.id, name: who[r.customerId] || "Customer", customer: r.customerId.split("/").pop(), day: r.orderId, amount: r.amount, byHand: /by hand/.test(r.note || "") })) };
+      }).catch((e) => { console.error("[BUY STREAK] settings", e?.message || e); return null; })
+    : null;
   return {
-    wheel, shop, program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
+    buy, wheel, shop, program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
     redeemedDollars,
     // The Hellfire Club (the owner's own Cash App sales) sends its paid orders to one store's rewards.
     clubShop: String(process.env.CLUB_SHOP || "onlyultrafrags.myshopify.com").toLowerCase() === session.shop.toLowerCase(),
@@ -111,6 +120,13 @@ export const action = async ({ request }) => {
     return { message: `Birthday for ${r.who} set to ${fmt(r.birthday)}${r.before ? ` (was ${fmt(r.before)})` : ""}. The bonus still pays at most once a year.` };
   }
 
+  if (intent === "buy" && buyStreakShop(shop)) {
+    const now = await getBuyStreak(shop);
+    const flip = form.get("buyEnabled");
+    await saveBuyStreak(shop, flip == null ? { enabled: now.enabled, days: form.get("buyDays"), minSpend: form.get("buyMin"), credit: form.get("buyCredit") } : { ...now, enabled: flip === "1" });
+    return { message: flip == null ? "Buying streak saved." : flip === "1" ? "The buying streak is on." : "The buying streak is off. Credit customers already earned stays theirs." };
+  }
+
   if (intent === "wheel" && wheelShop(shop)) {
     const now = await getWheel(shop);
     const want = form.get("wheelEnabled");
@@ -146,6 +162,44 @@ export const action = async ({ request }) => {
 };
 
 const box = { border: "1px solid #e3e3e3", borderRadius: 12, padding: 16, background: "#fff", display: "grid", gap: 12 };
+
+function BuySection({ buy, shop, busy, rewardsOn }) {
+  const submit = useSubmit();
+  const on = buy.enabled && rewardsOn;
+  return (
+    <s-section heading={on ? "Buying streak is ON" : "Buying streak is off"}>
+      <s-paragraph>
+        Customers who spend at least ${buy.minSpend} a day, {buy.days} days in a row, get ${buy.credit} in store credit by itself,
+        once a month. Shipping, tax, gift cards and anything paid with store credit don't count. Days run midnight to midnight Eastern.
+      </s-paragraph>
+      <div style={{ margin: "10px 0" }}>
+        <s-button variant={buy.enabled ? undefined : "primary"} disabled={busy || undefined} onClick={() => submit({ intent: "buy", buyEnabled: buy.enabled ? "0" : "1" }, { method: "post" })}>
+          {buy.enabled ? "Turn the buying streak off" : "Turn on the buying streak"}
+        </s-button>
+      </div>
+      <Form method="post" style={{ display: "grid", gap: 12, maxWidth: 720 }}>
+        <input type="hidden" name="intent" value="buy" />
+        <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+          <s-number-field label="Days in a row" name="buyDays" min="2" max="14" value={String(buy.days)} />
+          <s-number-field label="Smallest amount each day" name="buyMin" min="0.01" step="0.01" prefix="$" value={String(buy.minSpend)} />
+          <s-number-field label="Store credit they get" name="buyCredit" min="1" max="500" step="0.01" prefix="$" value={String(buy.credit)} />
+        </div>
+        <div><s-button type="submit" disabled={busy || undefined}>Save the buying streak</s-button></div>
+      </Form>
+      {buy.recent.length ? (
+        <div style={{ marginTop: 16, display: "grid", gap: 6 }}>
+          <s-heading>Who earned it</s-heading>
+          {buy.recent.map((r) => (
+            <div key={r.id} style={{ fontSize: 14 }}>
+              <a href={`https://admin.shopify.com/store/${shop.replace(".myshopify.com", "")}/customers/${r.customer}`} target="_blank" rel="noreferrer">{r.name}</a>
+              {" "}${Number(r.amount || 0).toFixed(2)} on {r.day}{r.byHand ? " (needs you: add it by hand)" : ""}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </s-section>
+  );
+}
 
 function WheelSection({ wheel, shop, busy, rewardsOn }) {
   const submit = useSubmit();
@@ -205,7 +259,7 @@ function WheelSection({ wheel, shop, busy, rewardsOn }) {
 }
 
 export default function Rewards() {
-  const { wheel, shop, program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop, clubCancel } = useLoaderData();
+  const { buy, wheel, shop, program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop, clubCancel } = useLoaderData();
   const [cancelAsk, setCancelAsk] = useState(null);
   async function allowClubCancel() {
     setCancelAsk("asking");
@@ -357,6 +411,8 @@ export default function Rewards() {
           </div>
         )}
       </s-section>
+
+      {buy ? <BuySection key={`${buy.days}|${buy.minSpend}|${buy.credit}`} buy={buy} shop={shop} busy={busy} rewardsOn={program.enabled} /> : null}
 
       {wheel ? <WheelSection wheel={wheel} shop={shop} busy={busy} rewardsOn={program.enabled} /> : null}
 

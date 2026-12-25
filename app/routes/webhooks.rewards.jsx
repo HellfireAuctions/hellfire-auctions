@@ -3,6 +3,7 @@ import { readWebhook, guardWebhook } from "../webhook-guard.server";
 import { onOrderPaid, onRefund } from "../rewards.server";
 import { clubOrderShipped } from "../club-order.server";
 import { offerSpin } from "../wheel.server";
+import { buyStreakPaid, buyStreakRefund } from "../buy-streak.server";
 
 // Rewards: Shopify tells the app when an order is paid or refunded. Only stores that turned rewards on (and granted
 // the order permission) are subscribed, and each event is counted once even if Shopify sends it twice.
@@ -36,6 +37,8 @@ export const action = async ({ request }) => {
       const storeCredit = await storeCreditUsed(shop, payload.id);
       const r = await onOrderPaid(shop, payload, { storeCredit });
       if (r?.applied) console.log("[REWARDS] order points", JSON.stringify({ shop, order: payload?.id, points: r.member?.points, storeCredit }));
+      const buy = await buyStreakPaid(shop, payload, { storeCredit }); // buy 5 days in a row, get $5
+      if (buy?.rewarded) console.log("[BUY STREAK] earned", JSON.stringify({ shop, order: payload?.name, delivered: buy.delivered }));
       const spin = await offerSpin(shop, payload); // a customer's first order ever earns a prize wheel spin
       if (spin) console.log("[WHEEL] spin earned", JSON.stringify({ shop, order: payload?.name }));
     } else if (normalized === "ORDERS_FULFILLED") {
@@ -44,6 +47,7 @@ export const action = async ({ request }) => {
       if (r) console.log("[CLUB ORDER] shipped", JSON.stringify(r));
     } else if (normalized === "REFUNDS_CREATE") {
       const r = await onRefund(shop, payload);
+      await buyStreakRefund(shop, payload);
       if (r?.applied) console.log("[REWARDS] refund taken back", JSON.stringify({ shop, order: payload?.order_id }));
     }
   });

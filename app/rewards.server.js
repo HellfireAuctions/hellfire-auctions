@@ -6,6 +6,7 @@ import {
   tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue, refundedAmount, shareKey,
   TIER_BONUS_KINDS, tierProgress, tierIndex,
 } from "./rewards-core.js";
+import { storeDay } from "./buy-streak-core.js";
 
 const rewardsShopAllowed = (shop) => {
   const list = String(process.env.REWARDS_SHOPS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -112,6 +113,9 @@ async function activeProgram(shop) {
   const row = await programRow(shop);
   return row?.enabled ? normalizeProgram(row) : null;
 }
+
+/** The store's rewards settings when rewards are on, otherwise null. */
+export const activeRewards = (shop) => activeProgram(shop);
 
 function customerFromOrder(order) {
   const c = order?.customer;
@@ -420,7 +424,8 @@ export function forgetViews(shop, customerId) {
 export async function memberView(shop, customerId) {
   const key = `${shop}|${customerId ? gid(customerId) : "-"}`;
   const hit = viewCache.get(key);
-  if (hit && Date.now() - hit.at < VIEW_TTL) return hit.value;
+  // (a remembered buying streak is only good until midnight)
+  if (hit && Date.now() - hit.at < VIEW_TTL && (!hit.value.buy || hit.value.buy.asOf === storeDay())) return hit.value;
   const value = await readMemberView(shop, customerId);
   if (viewCache.size > 5000) viewCache.clear();
   viewCache.set(key, { at: Date.now(), value });
@@ -491,6 +496,8 @@ async function readMemberView(shop, customerId) {
     options: creditOptions(points, program),
     pointsPerCredit: program.pointsPerCredit,
     look: program.look,
+    // Buy 5 days in a row, get $5 (the owner's store only)
+    buy: await import("./buy-streak.server.js").then((m) => m.buyStreakView(shop, customerId)).catch((e) => { console.error("[BUY STREAK] view", e?.message || e); return null; }),
     // A first-order prize wheel spin this shopper hasn't used yet (the owner's store only)
     spin: customerId ? await import("./wheel.server.js").then((m) => m.waitingSpin(shop, customerId)).catch(() => null) : null,
     history: history.map((h) => ({ delta: h.delta, kind: h.kind, note: h.note, at: h.createdAt })),
@@ -544,6 +551,7 @@ export async function forgetCustomer(shop, customerId) {
     prisma.rewardsLedger.deleteMany({ where: { shop, customerId: id } }),
     prisma.rewardsMember.deleteMany({ where: { shop, customerId: id } }),
     prisma.rewardsSpin.deleteMany({ where: { shop, customerId: id } }),
+    prisma.rewardsBuyDay.deleteMany({ where: { shop, customerId: id } }),
   ], { hfQuiet: true });
   forgetViews(shop, id);
 }
@@ -554,6 +562,8 @@ export async function forgetShop(shop) {
     prisma.rewardsMember.deleteMany({ where: { shop } }),
     prisma.rewardsProgram.deleteMany({ where: { shop } }),
     prisma.rewardsSpin.deleteMany({ where: { shop } }),
+    prisma.rewardsBuyDay.deleteMany({ where: { shop } }),
+    prisma.rewardsBuyStreak.deleteMany({ where: { shop } }),
     prisma.rewardsWheel.deleteMany({ where: { shop } }),
   ], { hfQuiet: true });
   forgetViews(shop);

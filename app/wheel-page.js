@@ -30,6 +30,7 @@ export function wheelPage({ slices, result, found, demo }) {
   .hfw svg{display:block;width:100%;height:auto;filter:drop-shadow(0 18px 30px rgba(0,0,0,.35))}
   .hfw svg text{font-family:inherit}
   .hfw #hfw-g{transform-origin:200px 200px}
+  .hfw .pin,.hfw .out{display:block!important} /* themes often hide empty boxes */
   .hfw .pin{position:absolute;left:50%;top:-16px;width:32px;height:38px;margin-left:-16px;z-index:2;background:#e8432e;clip-path:polygon(0 0,100% 0,50% 100%)}
   .hfw .go{position:absolute;left:50%;top:50%;width:25%;aspect-ratio:1;transform:translate(-50%,-50%);border:5px solid #0b2a30;border-radius:50%;background:#ffd23f;color:#3a2500;font-family:inherit;font-weight:800;font-size:clamp(20px,5.4vw,27px);line-height:1;letter-spacing:0;text-transform:none;cursor:pointer;padding:0}
   .hfw .go:hover{background:#ffdf73}.hfw .go:disabled{cursor:default;background:#ffd23f;color:#3a2500}

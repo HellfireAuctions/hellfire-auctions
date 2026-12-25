@@ -1,0 +1,12 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "First-order prize wheel"
+description = "Hellfire Frags only: tells a new customer on the thank-you page that they earned a spin."
+handle = "first-order-wheel"
+uid = "6842a752-2c23-0e37-c2a4-ba43980c4a8e9456b91b"
+type = "ui_extension"
+
+[[extensions.targeting]]
+module = "./src/ThankYou.js"
+target = "purchase.thank-you.block.render"

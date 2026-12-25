@@ -16,7 +16,7 @@ const datasourceUrl = withPool(useNeon ? process.env.NEON_DATABASE_URL : process
 // next request and never shown out of date. Session writes (admin logins) are ignored: shoppers never see them.
 // Rewards tables are not shown in any remembered storefront answer, so points changing on every order must not
 // refresh the auction memory (that would wake the database again for nothing).
-export const QUIET_MODELS = new Set(["Session", "RewardsProgram", "RewardsMember", "RewardsLedger"]);
+export const QUIET_MODELS = new Set(["Session", "RewardsProgram", "RewardsMember", "RewardsLedger", "RewardsWheel", "RewardsSpin"]);
 const WRITE_OPERATIONS = new Set(["create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany"]);
 
 export function withChangeTracking(client) {

@@ -2,6 +2,7 @@ import { authenticate, unauthenticated } from "../shopify.server";
 import { readWebhook, guardWebhook } from "../webhook-guard.server";
 import { onOrderPaid, onRefund } from "../rewards.server";
 import { clubOrderShipped } from "../club-order.server";
+import { offerSpin } from "../wheel.server";
 
 // Rewards: Shopify tells the app when an order is paid or refunded. Only stores that turned rewards on (and granted
 // the order permission) are subscribed, and each event is counted once even if Shopify sends it twice.
@@ -35,6 +36,8 @@ export const action = async ({ request }) => {
       const storeCredit = await storeCreditUsed(shop, payload.id);
       const r = await onOrderPaid(shop, payload, { storeCredit });
       if (r?.applied) console.log("[REWARDS] order points", JSON.stringify({ shop, order: payload?.id, points: r.member?.points, storeCredit }));
+      const spin = await offerSpin(shop, payload); // a customer's first order ever earns a prize wheel spin
+      if (spin) console.log("[WHEEL] spin earned", JSON.stringify({ shop, order: payload?.name }));
     } else if (normalized === "ORDERS_FULFILLED") {
       // only Hellfire Club orders: tell the Club it shipped (tracking too); every other order is ignored
       const r = await clubOrderShipped(payload);

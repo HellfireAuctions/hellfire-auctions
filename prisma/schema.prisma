@@ -341,3 +341,33 @@ model RewardsLedger {
   @@unique([shop, kind, refId])
   @@index([shop, customerId, createdAt])
 }
+
+// First-order prize wheel: one row of settings per store, one spin per customer (their first paid order ever).
+model RewardsWheel {
+  shop      String   @id
+  enabled   Boolean  @default(false)
+  odds      Json?
+  minOrder  Float    @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+model RewardsSpin {
+  id         String    @id @default(cuid())
+  shop       String
+  customerId String
+  code       String    // the order's confirmation number: what opens the wheel
+  orderId    String
+  orderName  String?
+  name       String?
+  email      String?
+  respins    Int       @default(0)
+  prize      String?   // null until they spin
+  detail     String?   // the discount code, or "shipped" when the order had already left
+  delivered  Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  spunAt     DateTime?
+
+  @@unique([shop, customerId])
+  @@unique([shop, code])
+  @@index([shop, createdAt])
+}

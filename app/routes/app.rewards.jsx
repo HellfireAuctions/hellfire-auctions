@@ -4,6 +4,8 @@ import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { getProgram, saveProgram, manualAdjust, ownerSetBirthday } from "../rewards.server";
 import { normalizeTiers, tierFor, spendCalculator, tierProgress, normalizeEvent } from "../rewards-core";
+import { getWheel, recentSpins, saveWheel, wheelShop, WHEEL_SCOPES } from "../wheel.server";
+import { PRIZES, prizeOf, slices } from "../wheel-core";
 import { REWARDS_SCOPES, rewardsAllowed, subscribeRewards, unsubscribeRewards } from "../rewards-shopify.server";
 
 const MAX_TIERS = 8;
@@ -18,9 +20,9 @@ async function grantedScopes(admin) {
   return (body?.data?.currentAppInstallation?.accessScopes || []).map((s) => s.handle);
 }
 
-function missing(granted) {
+function missing(granted, wanted = REWARDS_SCOPES) {
   const have = new Set(granted);
-  return REWARDS_SCOPES.filter((s) => !have.has(s) && !(s.startsWith("read_") && have.has("write_" + s.slice(5))));
+  return wanted.filter((s) => !have.has(s) && !(s.startsWith("read_") && have.has("write_" + s.slice(5))));
 }
 
 export const loader = async ({ request }) => {
@@ -39,8 +41,15 @@ export const loader = async ({ request }) => {
   const redeemedDollars = Math.floor(redeems.reduce((s, r) => s + (r.amount ?? Math.abs(r.delta) / program.pointsPerCredit), 0));
   // Tier names can be renamed at any time, so show each member's tier from the current tiers, not the stored name.
   const shown = members.map((m) => ({ ...m, tier: tierFor(tierProgress(m.lifetimeSpend, m.tierBonus, program), program.tiers).tier.name }));
+  // The first-order prize wheel (the owner's own store only)
+  const wheel = wheelShop(shop)
+    ? await Promise.all([getWheel(shop), recentSpins(shop)]).then(([w, spins]) => ({
+        ...w, need: missing(granted, WHEEL_SCOPES), scopes: WHEEL_SCOPES,
+        spins: spins.map((s) => ({ id: s.id, order: s.orderName, orderId: s.orderId.split("/").pop(), name: s.name, prize: s.prize ? prizeOf(s.prize)?.win || s.prize : null, delivered: s.delivered, at: s.createdAt })),
+      })).catch((e) => { console.error("[WHEEL] settings", e?.message || e); return null; })
+    : null;
   return {
-    program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
+    wheel, shop, program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
     redeemedDollars,
     // The Hellfire Club (the owner's own Cash App sales) sends its paid orders to one store's rewards.
     clubShop: String(process.env.CLUB_SHOP || "onlyultrafrags.myshopify.com").toLowerCase() === session.shop.toLowerCase(),
@@ -102,6 +111,19 @@ export const action = async ({ request }) => {
     return { message: `Birthday for ${r.who} set to ${fmt(r.birthday)}${r.before ? ` (was ${fmt(r.before)})` : ""}. The bonus still pays at most once a year.` };
   }
 
+  if (intent === "wheel" && wheelShop(shop)) {
+    const now = await getWheel(shop);
+    const want = form.get("wheelEnabled");
+    const enabled = want == null ? now.enabled : want === "1";
+    if (enabled && !now.enabled && missing(await grantedScopes(admin), WHEEL_SCOPES).length) return { error: "Shopify hasn't given the permissions yet. Press Turn on the wheel and approve them." };
+    const typed = form.get("wheel_points") != null;
+    await saveWheel(shop, {
+      enabled, odds: typed ? Object.fromEntries(PRIZES.map((p) => [p.key, form.get("wheel_" + p.key)])) : now.odds,
+      minOrder: typed ? form.get("wheelMin") : now.minOrder,
+    });
+    return { message: enabled !== now.enabled ? (enabled ? "The prize wheel is on. Every new customer's first paid order earns a spin from now on." : "The prize wheel is off. Spins already earned still work.") : "Wheel saved." };
+  }
+
   if (intent === "save") {
     const num = (k) => form.get(k);
     const keys = String(form.get("tierKeys") || "").split(",").filter((k) => /^\d+$/.test(k)).slice(0, MAX_TIERS);
@@ -125,8 +147,65 @@ export const action = async ({ request }) => {
 
 const box = { border: "1px solid #e3e3e3", borderRadius: 12, padding: 16, background: "#fff", display: "grid", gap: 12 };
 
+function WheelSection({ wheel, shop, busy, rewardsOn }) {
+  const submit = useSubmit();
+  const [msg, setMsg] = useState(null);
+  const list = slices(wheel.odds);
+  const chance = (key) => { const s = list.find((x) => x.key === key); return s ? `Wins ${(s.chance * 100).toFixed(1).replace(/\.0$/, "")} out of 100 spins` : "Not on the wheel"; };
+  async function turnOn() {
+    setMsg(null);
+    if (wheel.need.length) {
+      try {
+        // eslint-disable-next-line no-undef
+        const res = await shopify.scopes.request(wheel.scopes);
+        if (res?.result !== "granted-all") return setMsg("The wheel needs both permissions to hand out prizes. Nothing was changed.");
+      } catch (e) {
+        return setMsg("Shopify couldn't show the permission request: " + (e?.message || e));
+      }
+    }
+    submit({ intent: "wheel", wheelEnabled: "1" }, { method: "post" });
+  }
+  return (
+    <s-section heading={wheel.enabled ? "First-order prize wheel is ON" : "First-order prize wheel is off"}>
+      <s-paragraph>
+        A new customer's first paid order earns one spin. They get the link by email and in their Rewards panel. Points,
+        credit and discount codes are given automatically. For a coral, the order gets a note and a WHEEL tag, and you get an email.
+      </s-paragraph>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
+        {wheel.enabled
+          ? <s-button onClick={() => submit({ intent: "wheel", wheelEnabled: "0" }, { method: "post" })} disabled={busy || undefined}>Turn the wheel off</s-button>
+          : <s-button variant="primary" onClick={turnOn} disabled={busy || !rewardsOn || undefined}>Turn on the wheel</s-button>}
+        <s-button href={`https://${shop}/apps/hellfire-auctions/spin?demo=1`} target="_blank">Try a practice spin</s-button>
+      </div>
+      {msg ? <s-paragraph>{msg}</s-paragraph> : null}
+      <Form method="post" style={{ display: "grid", gap: 12, maxWidth: 720 }}>
+        <input type="hidden" name="intent" value="wheel" />
+        <s-paragraph>Bigger number, bigger slice, wins more often. 0 takes a prize off the wheel.</s-paragraph>
+        <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+          {PRIZES.map((p) => (
+            <s-number-field key={p.key} label={p.key === "grand" ? "Euphyllia (grand prize)" : p.label} name={"wheel_" + p.key} min="0" max="1000" step="0.1" value={String(wheel.odds[p.key])} details={chance(p.key)} />
+          ))}
+          <s-number-field label="Smallest order that earns a spin" name="wheelMin" min="0" step="0.01" prefix="$" value={String(wheel.minOrder)} details="0 = any paid order" />
+        </div>
+        <div><s-button type="submit" disabled={busy || undefined}>Save the wheel</s-button></div>
+      </Form>
+      {wheel.spins.length ? (
+        <div style={{ marginTop: 16, display: "grid", gap: 6 }}>
+          <s-heading>Latest spins</s-heading>
+          {wheel.spins.map((s) => (
+            <div key={s.id} style={{ fontSize: 14 }}>
+              <a href={`https://admin.shopify.com/store/${shop.replace(".myshopify.com", "")}/orders/${s.orderId}`} target="_blank" rel="noreferrer">{s.order || "Order"}</a>
+              {" "}{s.name || "Customer"}: {s.prize ? s.prize : "hasn't spun yet"}{s.prize && !s.delivered ? " (needs you: add it by hand)" : ""}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </s-section>
+  );
+}
+
 export default function Rewards() {
-  const { program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop, clubCancel } = useLoaderData();
+  const { wheel, shop, program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop, clubCancel } = useLoaderData();
   const [cancelAsk, setCancelAsk] = useState(null);
   async function allowClubCancel() {
     setCancelAsk("asking");
@@ -278,6 +357,8 @@ export default function Rewards() {
           </div>
         )}
       </s-section>
+
+      {wheel ? <WheelSection wheel={wheel} shop={shop} busy={busy} rewardsOn={program.enabled} /> : null}
 
       <s-section heading="Earning rules">
         <Form method="post" style={{ display: "grid", gap: 14, maxWidth: 720 }}>

@@ -1065,3 +1065,56 @@ export async function notifyRewardsExpiring({ shop, member, expires, value }) {
     ],
   });
 }
+
+// ---------- First-order prize wheel ----------
+
+async function wheelLink(shop, spin, info) {
+  const base = String(info?.primaryDomain?.url || `https://${shop}`).replace(/\/$/, "");
+  return `${base}/apps/hellfire-auctions/spin?c=${encodeURIComponent(spin.code)}`;
+}
+
+/** A new customer's first order is paid: here is their spin. */
+export async function notifySpinEarned({ shop, spin }) {
+  if (!notificationsEnabled() || !spin?.email) return;
+  if (!(await prefsAllow(shop, spin.customerId, "rewards", "REWARDS"))) return;
+  const info = await rewardsShop(shop);
+  const first = String(spin.name || "").split(" ")[0];
+  await sendEmail({
+    to: spin.email, subject: "You earned a free spin on our prize wheel", heading: `${first ? first + ", y" : "Y"}our first order earned you a spin`,
+    lines: ["Thank you for your first order! You get one spin on our prize wheel, and every slice wins.", "Spin before your order ships so a coral prize can go in the same box."],
+    buttonLabel: "Spin the wheel", buttonUrl: await wheelLink(shop, spin, info),
+    shopName: info.name || shop, replyTo: info.contactEmail || info.email || undefined, prefsUrl: prefsUrl(shop, spin.customerId, "en"),
+  });
+}
+
+/** They spun: tell the customer what they won, and the owner too when there is something to do. */
+export async function notifySpinPrize({ shop, spin }) {
+  if (!notificationsEnabled()) return;
+  const [{ prizeOf }, { resultFor }, { getProgram }] = await Promise.all([import("./wheel-core.js"), import("./wheel.server.js"), import("./rewards.server.js")]);
+  const info = await rewardsShop(shop);
+  const won = prizeOf(spin.prize)?.win || spin.prize;
+  const r = resultFor(spin, await getProgram(shop));
+  if (spin.email) {
+    await sendEmail({
+      to: spin.email, subject: `You won ${won}!`, heading: `You won ${won}!`,
+      lines: [...(r.code ? [`Your code: ${r.code}`] : []), r.code ? "It works once, on anything in the shop. Type it in at checkout, signed in with this email." : r.text],
+      buttonLabel: "Back to the shop", buttonUrl: info.primaryDomain?.url || null,
+      shopName: info.name || shop, replyTo: info.contactEmail || info.email || undefined,
+    }).catch((e) => console.error("[WHEEL] prize email", e?.message || e));
+  }
+  const coral = spin.prize === "frag" || spin.prize === "grand";
+  const to = info.email || info.contactEmail;
+  if (!to || (!coral && spin.delivered)) return;
+  const who = `${spin.name || "A new customer"}${spin.email ? ` (${spin.email})` : ""}`;
+  await sendEmail({
+    to, subject: `${coral ? "Pack a wheel prize" : "Wheel prize needs you"}: ${spin.orderName || spin.code}`,
+    heading: spin.prize === "grand" ? "Somebody hit the grand prize!" : coral ? "Free frag to pack" : "A wheel prize didn't go through",
+    lines: [
+      `${who} won ${won} on order ${spin.orderName || spin.code}.`,
+      !spin.delivered ? (coral ? "I couldn't put the note on the order, so please remember this one yourself." : "It couldn't be added automatically. Please add it by hand on the customer's page in Shopify.")
+        : spin.detail === "shipped" ? "That order already shipped, so this goes with their next order." : "It's written in the order's note, and the order is tagged WHEEL.",
+    ],
+    buttonLabel: "Open the order", buttonUrl: `https://admin.shopify.com/store/${shop.replace(".myshopify.com", "")}/orders/${String(spin.orderId).split("/").pop()}`,
+    shopName: info.name || "your store",
+  });
+}

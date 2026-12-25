@@ -360,10 +360,17 @@
       '</ul><span class="cb">Join the Club \u2192</span></div></a>';
   }
 
+  // An unused prize wheel spin (first order)
+  function spinCard(d) {
+    if (!d.spin || !d.spin.code) return "";
+    return '<div class="card sec"><p class="h st" style="margin:0">You have a free spin</p><div class="muted" style="font-size:14px">Your first order earned you a turn on the prize wheel. Every slice wins.</div>' +
+      '<a class="go" href="' + esc(PAGE_URL.replace(/my-rewards$/, "spin") + "?c=" + encodeURIComponent(d.spin.code)) + '">Spin the wheel</a></div>';
+  }
+
   function renderPage() {
     var d = data, o = d.look || null;
     var h = "<style>" + css(look, o) + '</style><div class="page"><div class="top">' + hero(d, true) +
-      (d.signedIn && d.earn.streak ? streakCard(d) : "") + "</div>" + clubCard(d, false) +
+      (d.signedIn && d.earn.streak ? streakCard(d) : "") + "</div>" + spinCard(d) + clubCard(d, false) +
       '<div id="hf-earn"><h2 class="h">Ways to earn</h2>' + earnCards(d) + "</div>" +
       '<div class="cols"><div><h2 class="h">Tiers</h2>' + tiersList(d) + "</div>" +
       (d.signedIn ? "<div><h2 class=\"h\">Recent activity</h2>" + activity(d) + "</div>" : "") + "</div>";
@@ -380,7 +387,7 @@
     var h = "<style>" + css(look, o) + '</style><div class="wrap">';
     if (open) {
       h += '<div class="panel" role="dialog" aria-label="Rewards"><button class="x" aria-label="Close" data-act="close">&times;</button>' + hero(d, false);
-      if (d.signedIn) h += cashIn(d) + streakCard(d) + referralCard(d) + shareCard(d) + birthdayCard(d);
+      if (d.signedIn) h += spinCard(d) + cashIn(d) + streakCard(d) + referralCard(d) + shareCard(d) + birthdayCard(d);
       if (d.club) h += '<div class="sec">' + clubCard(d, true) + "</div>";
       h += '<div class="sec"><p class="h st">Ways to earn</p>' + earnCards(d) + "</div>";
       if (d.signedIn && d.history && d.history.length) h += '<div class="sec"><p class="h st">Recent activity</p>' + activity(d) + "</div>";

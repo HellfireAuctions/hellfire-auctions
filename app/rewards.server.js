@@ -491,6 +491,8 @@ async function readMemberView(shop, customerId) {
     options: creditOptions(points, program),
     pointsPerCredit: program.pointsPerCredit,
     look: program.look,
+    // A first-order prize wheel spin this shopper hasn't used yet (the owner's store only)
+    spin: customerId ? await import("./wheel.server.js").then((m) => m.waitingSpin(shop, customerId)).catch(() => null) : null,
     history: history.map((h) => ({ delta: h.delta, kind: h.kind, note: h.note, at: h.createdAt })),
   };
 }
@@ -541,6 +543,7 @@ export async function forgetCustomer(shop, customerId) {
   await prisma.$transaction([
     prisma.rewardsLedger.deleteMany({ where: { shop, customerId: id } }),
     prisma.rewardsMember.deleteMany({ where: { shop, customerId: id } }),
+    prisma.rewardsSpin.deleteMany({ where: { shop, customerId: id } }),
   ], { hfQuiet: true });
   forgetViews(shop, id);
 }
@@ -550,6 +553,8 @@ export async function forgetShop(shop) {
     prisma.rewardsLedger.deleteMany({ where: { shop } }),
     prisma.rewardsMember.deleteMany({ where: { shop } }),
     prisma.rewardsProgram.deleteMany({ where: { shop } }),
+    prisma.rewardsSpin.deleteMany({ where: { shop } }),
+    prisma.rewardsWheel.deleteMany({ where: { shop } }),
   ], { hfQuiet: true });
   forgetViews(shop);
 }
@@ -559,6 +564,8 @@ export async function customerData(shop, customerId) {
   const id = gid(customerId);
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: id } } });
   const ledger = member ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: id }, orderBy: { createdAt: "asc" } }) : [];
+  const spin = member ? await prisma.rewardsSpin.findUnique({ where: { shop_customerId: { shop, customerId: id } } }) : null;
+  if (spin) ledger.push({ delta: 0, kind: "wheel-spin", note: `First-order prize wheel: ${spin.prize || "not spun yet"}`, createdAt: spin.spunAt || spin.createdAt });
   return { member, ledger };
 }
 

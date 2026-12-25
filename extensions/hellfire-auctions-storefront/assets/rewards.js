@@ -277,7 +277,7 @@
     else if (b.doneToday) say = "Today counts! " + left + (left === 1 ? " more day" : " more days") + " in a row for " + cash + ". Come back tomorrow.";
     else say = "Don't lose it: spend " + min + " or more today to make day " + (c + 1) + ".";
     return '<div class="card sec"><p class="h st" style="margin:0">Buy ' + b.days + " days in a row, get " + '<span class="acc">' + cash + '</span></p><div class="muted" style="font-size:14px">Spend ' + min + " or more each day. " + cash +
-      ' in store credit goes on your account by itself.</div><div class="weeks" style="--n:' + b.days + '">' + cells + '</div><div style="font-size:14px;font-weight:600">' + say + "</div></div>";
+      ' in store credit goes on your account automatically.</div><div class="weeks" style="--n:' + b.days + '">' + cells + '</div><div style="font-size:14px;font-weight:600">' + say + "</div></div>";
   }
 
   function streakCard(d) {

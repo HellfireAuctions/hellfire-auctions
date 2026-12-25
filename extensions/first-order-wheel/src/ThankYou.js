@@ -21,8 +21,8 @@ export default function extension() {
     document.body.append(
       el("s-section", { heading: "You earned a spin!" },
         el("s-stack", { gap: "base" },
-          el("s-text", {}, "Your first order gets one turn on our prize wheel. Every slice wins."),
-          el("s-button", { variant: "primary", href: `${base}/apps/hellfire-auctions/spin?c=${encodeURIComponent(order.number)}`, target: "_blank" }, "Spin the wheel"),
+          el("s-text", {}, "Your first order gets one turn on our prize wheel, and every spin wins. You could win a free frag, $5 credit or a Euphyllia. Spin now so a coral can ship with this order."),
+          el("s-button", { variant: "primary", href: `${base}/apps/hellfire-auctions/spin?c=${encodeURIComponent(order.number)}`, target: "_blank" }, "Spin the wheel now"),
         ),
       ),
     );

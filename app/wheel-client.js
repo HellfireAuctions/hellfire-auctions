@@ -225,17 +225,17 @@
   function wake() { try { var A = window.AudioContext || window.webkitAudioContext; if (A) { ac = ac || new A(); ac.resume(); } } catch (e) {} }
   function tone(f, when, len, vol, type, to) { if (!ac) return; var o = ac.createOscillator(), v = ac.createGain(), t = ac.currentTime + when; o.type = type || "triangle"; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + len); v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(vol, t + 0.008); v.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(v); v.connect(ac.destination); o.start(t); o.stop(t + len + 0.03); }
   function click(v) { tone(1900, 0, 0.035, v, "square", 700); tone(320, 0, 0.05, v * 1.2, "triangle", 160); }
-  function fanfare(grand) { [[392, 0], [523, 0.14], [659, 0.28], [784, 0.42], [1047, 0.6]].forEach(function (n, i) { var L = i === 4 ? 1.5 : 0.24; tone(n[0], n[1], L, 0.2, "sawtooth"); tone(n[0] * 1.005, n[1], L, 0.14, "square"); tone(n[0] / 2, n[1], L, 0.2); }); for (var i = 0; i < (grand ? 26 : 12); i++) tone(1400 + Math.random() * 2200, 0.7 + i * 0.07, 0.5, 0.05, "sine"); if (grand) [523, 659, 784, 1047, 1319].forEach(function (f, i) { tone(f, 2.1 + i * 0.05, 2, 0.14, "sawtooth"); }); }
+  function fanfare(grand) { [[392, 0], [523, 0.14], [659, 0.28], [784, 0.42], [1047, 0.6]].forEach(function (n, i) { var L = i === 4 ? 1.5 : 0.24; tone(n[0], n[1], L, 0.11); tone(n[0] * 2, n[1], L * 0.7, 0.025, "sine"); tone(n[0] / 2, n[1], L, 0.07, "sine"); }); for (var i = 0; i < (grand ? 26 : 12); i++) tone(1400 + Math.random() * 2200, 0.7 + i * 0.07, 0.4, 0.014, "sine"); if (grand) [523, 659, 784, 1047, 1319].forEach(function (f, i) { tone(f, 2.1 + i * 0.05, 1.6, 0.05); }); }
 
   // ---------- spinning ----------
   function segAt(a) { var d = ((-a % 360) + 360) % 360; for (var i = 0; i < S.slices.length; i++) if (d >= S.slices[i].from && d < S.slices[i].from + S.slices[i].size) return i; return S.slices.length - 1; }
   function spinTo(key, done) {
     var all = S.slices.filter(function (s) { return s.key === key; }), s = all[Math.floor(Math.random() * all.length)] || S.slices[0];
     var stop = s.from + s.size * rnd(0.14, 0.86), from = at, end = at + (calm ? 0 : 360 * 8) + ((((-stop - at) % 360) + 360) % 360), t0 = null, dur = calm ? 500 : 7800, peg = Math.floor(at / 12), idle = Date.now();
-    winner = null; spinning = true; go.classList.add("on"); if (calm) requestAnimationFrame(frame); tone(90, 0, 0.9, 0.25, "sawtooth", 340);
+    winner = null; spinning = true; go.classList.add("on"); if (calm) requestAnimationFrame(frame); tone(110, 0, 0.8, 0.1, "triangle", 300);
     (function step(ms) {
       if (ms == null) return requestAnimationFrame(step); if (t0 === null) t0 = ms; var k = Math.min(1, (ms - t0) / dur), e = 1 - Math.pow(1 - k, 4.2); at = from + (end - from) * e;
-      var n = Math.floor(at / 12); if (n !== peg) { peg = n; pin = -0.34; if (Date.now() - idle > 34) { idle = Date.now(); click(0.09 + 0.1 * k); } }
+      var n = Math.floor(at / 12); if (n !== peg) { peg = n; pin = -0.34; if (Date.now() - idle > 34) { idle = Date.now(); click(0.05 + 0.04 * k); } }
       if (k < 1) return requestAnimationFrame(step); at = ((end % 360) + 360) % 360; winner = s; winAt = ms / 1000; spinning = false; go.classList.remove("on"); done(); if (calm) paint(ms / 1000 + 1, 0);
     })(null);
   }

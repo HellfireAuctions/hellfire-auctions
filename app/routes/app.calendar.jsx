@@ -100,7 +100,7 @@ export function DescriptionBox({ value }) {
               style={{ font: "inherit", fontSize: 16, color: "#1f2a33", minWidth: 44, height: 44, padding: "0 10px", border: 0, background: "transparent", cursor: "pointer" }}>{face}</button>
           ))}
         </div>
-        <div ref={box} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-labelledby="cal-desc" tabIndex={0}
+        <div ref={box} contentEditable spellCheck={false} suppressContentEditableWarning role="textbox" aria-multiline="true" aria-labelledby="cal-desc" tabIndex={0}
           onInput={read} onBlur={read}
           onPaste={(e) => {
             e.preventDefault();

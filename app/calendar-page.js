@@ -6,8 +6,9 @@ import { drawText, parseText, plainText } from "./calendar-text.js";
 const esc = (s) => String(s ?? "").replace(/[&<>"'{}%]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const CSS = `
-.hfc{max-width:1100px;margin:0 auto;padding:32px 20px 64px;color:inherit;--line:color-mix(in srgb,currentColor 22%,transparent);--soft:color-mix(in srgb,currentColor 7%,transparent)}
+.hfc{max-width:1100px;margin:0 auto;padding:32px 20px 64px;color:inherit;--line:color-mix(in srgb,currentColor 38%,transparent);--soft:color-mix(in srgb,currentColor 7%,transparent)}
 .hfc *{box-sizing:border-box}
+.hfc h1,.hfc h2,.hfc-pop h3{color:inherit!important}
 .hfc h1{margin:0 0 8px}.hfc-intro{margin:0 0 20px;max-width:65ch;white-space:pre-line}
 .hfc-next{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;width:100%;text-align:left;font:inherit;color:inherit;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:0 0 20px;cursor:pointer}
 .hfc-next b{font-size:1.15em}
@@ -35,7 +36,7 @@ const CSS = `
 .hfc-row strong{display:block;line-height:1.3;overflow-wrap:anywhere}
 .hfc-none{padding:24px 0;margin:0}
 .hfc-zone{font-size:.9em;opacity:.8;margin:14px 0 0}
-.hfc-pop{border:1px solid var(--line);border-radius:16px;padding:0;width:min(480px,calc(100vw - 32px));max-height:80vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.45);--line:color-mix(in srgb,currentColor 25%,transparent);--soft:color-mix(in srgb,currentColor 8%,transparent)}
+.hfc-pop{border:1px solid var(--line);border-radius:16px;padding:0;width:min(480px,calc(100vw - 32px));max-height:80vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.45);--line:color-mix(in srgb,currentColor 40%,transparent);--soft:color-mix(in srgb,currentColor 8%,transparent)}
 .hfc-pop::backdrop{background:rgba(0,0,0,.6)}
 .hfc-pop>div{padding:24px}.hfc-pop h3{margin:6px 0 6px;font-size:1.5em;line-height:1.25;overflow-wrap:anywhere}
 .hfc-pop p{margin:0 0 14px;white-space:pre-line;overflow-wrap:anywhere}
@@ -75,7 +76,17 @@ function client() {
       const c = getComputedStyle(n).backgroundColor;
       if (c && !/^rgba\(.*, 0\)$|transparent/.test(c)) return c;
     }
-    return "#fff";
+    return "rgb(255, 255, 255)";
+  }
+  // Some themes set a text color that can't be read on this page's background: then plain white or near-black is used.
+  const light = (c) => {
+    const [r, g, b] = (c.match(/[\d.]+/g) || []).map(Number).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const wrap = root.closest(".hfc") || root, under = ground(), ink = getComputedStyle(wrap).color;
+  if (/^rgb/.test(under) && /^rgb/.test(ink)) {
+    const a = light(under), b = light(ink);
+    if ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 4.5) wrap.style.color = a > 0.18 ? "#1a1a1a" : "#fff";
   }
   function show(list, title) {
     const css = getComputedStyle(root);

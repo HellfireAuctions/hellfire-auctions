@@ -395,3 +395,35 @@ model RewardsBuyDay {
   @@unique([shop, orderId])
   @@index([shop, customerId, day])
 }
+
+// Store calendar: one row of settings per store, one row per event. Days and times are the store's own wall clock.
+model CalendarSettings {
+  shop         String   @id
+  enabled      Boolean  @default(false)
+  heading      String   @default("Calendar")
+  intro        String   @default("")
+  showAuctions Boolean  @default(true)
+  timezone     String   @default("America/New_York")
+  updatedAt    DateTime @updatedAt
+}
+
+model CalendarEvent {
+  id          String   @id @default(cuid())
+  shop        String
+  title       String
+  kind        String   @default("EVENT")
+  startDay    String   // 2027-01-15
+  endDay      String
+  startTime   String?  // 20:00, null = all day
+  endTime     String?
+  repeat      String   @default("NONE")
+  repeatUntil String?
+  link        String?
+  location    String?
+  notes       String?
+  hidden      Boolean  @default(false) // only the owner sees it
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([shop, startDay])
+}

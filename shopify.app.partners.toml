@@ -8,7 +8,8 @@ name = "Hellfire Auctions"
 [access_scopes]
 scopes = "write_products,write_publications,read_inventory,write_inventory,read_locations,write_draft_orders,write_app_proxy,read_customers,write_online_store_navigation"
 # Rewards only: asked for when a store turns rewards on, never at install. Stores that don't use rewards never see them.
-optional_scopes = [ "read_orders", "write_store_credit_account_transactions", "write_orders", "write_discounts" ]
+optional_scopes = [ "read_orders", "write_store_credit_account_transactions", "write_orders", "write_discounts", "write_files" ]
+# write_files: asked once, only by a store that adds a picture or short video to its calendar.
 # write_orders: only the Hellfire Club store asks for it (Rewards page), so a Club order cancelled there cancels its $0 Shopify order too.
 # write_discounts: only that same store, for the "%10 off your next order" prize on its first-order wheel.
 

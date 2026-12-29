@@ -3,7 +3,8 @@ import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "re
 import { authenticate } from "../shopify.server";
 import { calendarAllowed, deleteCalendarEvent, getCalendar, previewKey, saveCalendarEvent, saveCalendarSettings, showCalendarEvent } from "../calendar.server";
 import { drawText, readText } from "../calendar-text";
-import { productsFor } from "../launch.server";
+import { MEDIA_SCOPES, mediaAllowed, mediaFor } from "../calendar-media.server";
+import { checkUpload } from "../calendar-media";
 import { giveawayPage } from "../giveaways.server";
 import { KINDS, MAX_NOTES, REPEATS, dayIn, occurrences, addDays, timeLabel, validZone } from "../calendar-core";
 
@@ -22,19 +23,18 @@ export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
   if (!calendarAllowed(shop)) throw new Response("Not found", { status: 404 });
-  const [{ settings, events }, zone] = await Promise.all([getCalendar(shop), storeZone(admin)]);
+  const [{ settings, events }, zone, canUpload] = await Promise.all([getCalendar(shop), storeZone(admin), mediaAllowed(admin).catch(() => false)]);
   if (zone && zone !== settings.timezone) {
     await saveCalendarSettings(shop, { timezone: zone });
     settings.timezone = zone;
   }
   const today = dayIn(new Date(), settings.timezone);
-  const products = await productsFor(shop, events.map((e) => e.productId));
-  const show = (p) => (p ? { name: p.name, thumb: p.thumb, video: Boolean(p.video), ready: Boolean(p.path) } : null);
-  const rows = events.map((e) => ({ ...e, product: show(products.get(e.productId)), next: occurrences(e, today, addDays(today, 800))[0] || null }));
+  const media = await mediaFor(shop, events.map((e) => e.mediaId));
+  const rows = events.map((e) => ({ ...e, media: media.get(e.mediaId) || null, next: occurrences(e, today, addDays(today, 800))[0] || null }));
   const upcoming = rows.filter((e) => e.next).sort((a, b) => (a.next + (a.startTime || "") < b.next + (b.startTime || "") ? -1 : 1));
   const past = rows.filter((e) => !e.next).reverse();
   const page = `https://${shop}/apps/hellfire-auctions/calendar`;
-  return { giveaways: giveawayPage(shop), settings, upcoming, past, today, page, preview: `${page}?preview=${previewKey(shop)}` };
+  return { canUpload, scopes: MEDIA_SCOPES, giveaways: giveawayPage(shop), settings, upcoming, past, today, page, preview: `${page}?preview=${previewKey(shop)}` };
 };
 
 export const action = async ({ request }) => {
@@ -119,7 +119,113 @@ export function DescriptionBox({ value }) {
   );
 }
 
-export function EventForm({ event, today, busy, onCancel }) {
+// Phone photos can be larger than Shopify takes, so a picture is made at most 2000 pixels wide first.
+async function smaller(file) {
+  try {
+    const pic = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const k = Math.min(1, 2000 / Math.max(pic.width, pic.height));
+    if (file.type === "image/gif" || (k === 1 && file.size < 3e6)) return file;
+    const c = Object.assign(document.createElement("canvas"), { width: Math.round(pic.width * k), height: Math.round(pic.height * k) });
+    c.getContext("2d").drawImage(pic, 0, 0, c.width, c.height);
+    const blob = await new Promise((done) => c.toBlob(done, "image/jpeg", 0.9));
+    return blob ? new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
+  } catch {
+    return file; // a kind this browser can't open (HEIC): Shopify can
+  }
+}
+
+async function step(fields) {
+  const body = new FormData();
+  for (const [k, v] of Object.entries(fields)) body.append(k, v);
+  const res = await fetch("/app/calendar-upload", { method: "POST", body });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json || json.error) throw new Error(json?.error || "The upload didn't go through. Please try again.");
+  return json;
+}
+
+function send(target, file, onPart) {
+  return new Promise((done, fail) => {
+    const body = new FormData();
+    for (const p of target.parameters) body.append(p.name, p.value);
+    body.append("file", file, file.name);
+    const x = new XMLHttpRequest();
+    x.open("POST", target.url);
+    x.upload.onprogress = (e) => e.lengthComputable && onPart(Math.round((e.loaded / e.total) * 100));
+    x.onload = () => (x.status >= 200 && x.status < 300 ? done() : fail(new Error("The upload was refused. Please try again.")));
+    x.onerror = () => fail(new Error("The upload stopped. Check your internet and try again."));
+    x.send(body);
+  });
+}
+
+function MediaBox({ event, canUpload, scopes, onBusy }) {
+  const [id, setId] = useState(event?.mediaId || "");
+  const [seen, setSeen] = useState(event?.media ? { url: event.media.video || event.media.media, video: Boolean(event.media.video) } : null);
+  const [allowed, setAllowed] = useState(canUpload);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [part, setPart] = useState(null);
+  const file = useRef(null);
+  async function press() {
+    setError("");
+    if (allowed) return file.current?.click();
+    try {
+      // eslint-disable-next-line no-undef
+      const r = await shopify.scopes.request(scopes);
+      if (r?.result !== "granted-all") return setError("Without that permission a picture or video can't be added. Everything else works.");
+      setAllowed(true);
+      setNote("All set. Press the button again to choose your picture or video.");
+    } catch (e) {
+      setError("Shopify couldn't show the permission request: " + (e?.message || e));
+    }
+  }
+  async function chosen(e) {
+    let f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    setError("");
+    setNote("");
+    if (f.type.startsWith("image/")) f = await smaller(f);
+    const check = checkUpload({ type: f.type, size: f.size });
+    if (check.error) return setError(check.error);
+    const before = { id, seen };
+    const video = check.resource === "VIDEO";
+    setSeen({ url: URL.createObjectURL(f), video });
+    setPart(0);
+    onBusy(true);
+    try {
+      const { target, resource } = await step({ step: "start", name: f.name, type: f.type, size: f.size });
+      await send(target, f, setPart);
+      const made = await step({ step: "finish", source: target.resourceUrl, resource, alt: document.querySelector("input[name=title]")?.value || "" });
+      setId(made.id);
+      setNote(video ? "Video added. Shopify needs a minute or two to get it ready for customers." : "Picture added.");
+    } catch (err) {
+      setSeen(before.seen);
+      setId(before.id);
+      setError(err?.message || "The upload didn't go through. Please try again.");
+    } finally {
+      setPart(null);
+      onBusy(false);
+    }
+  }
+  const look = { width: 200, maxWidth: "100%", maxHeight: 240, objectFit: "contain", borderRadius: 8, background: "#000" };
+  return (
+    <div style={{ display: "grid", gap: 10 }}>
+      <span style={{ fontSize: 14, color: "#4a5560" }}>Picture or short video (optional)</span>
+      <input type="hidden" name="mediaId" value={id} />
+      <input ref={file} type="file" accept="image/*,video/mp4,video/quicktime" onChange={chosen} style={{ display: "none" }} aria-label="Choose a picture or video" />
+      {seen?.url ? (seen.video ? <video src={seen.url} style={look} controls muted playsInline /> : <img src={seen.url} alt="" style={look} />) : null}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+        <s-button onClick={press} disabled={part != null || undefined}>{seen || id ? "Change it" : "Add a picture or video"}</s-button>
+        {(seen || id) && part == null ? <s-button onClick={() => { setId(""); setSeen(null); setNote(""); }}>Remove</s-button> : null}
+        {part != null ? <span role="status" style={{ fontSize: 14 }}>{part < 100 ? `Uploading ${part}%` : "Almost done"}</span> : null}
+      </div>
+      {note ? <span role="status" style={{ fontSize: 14, color: "#15803d" }}>{note}</span> : null}
+      {error ? <span role="alert" style={{ fontSize: 14, color: "#b3261e" }}>{error}</span> : null}
+    </div>
+  );
+}
+
+export function EventForm({ event, today, busy, onCancel, canUpload, scopes }) {
   const isEdit = Boolean(event?.id);
   const [allDay, setAllDay] = useState(event ? !event.startTime : false);
   const [start, setStart] = useState(event?.startDay || today);
@@ -127,23 +233,7 @@ export function EventForm({ event, today, busy, onCancel }) {
   const [repeat, setRepeat] = useState(event?.repeat || "NONE");
   const [kind, setKind] = useState(event?.kind || "EVENT");
   const [picked, setPicked] = useState(Boolean(event));
-  const [product, setProduct] = useState(event?.productId ? { id: event.productId, ...(event.product || { name: "Product", thumb: "" }) } : null);
-  const [pickError, setPickError] = useState(null);
-  const titleBox = useRef(null);
-  async function pick() {
-    setPickError(null);
-    try {
-      // eslint-disable-next-line no-undef
-      const chosen = await shopify.resourcePicker({ type: "product", action: "select", multiple: false, filter: { variants: false, archived: false } });
-      const p = chosen?.[0];
-      if (!p) return;
-      setProduct({ id: p.id, name: p.title, thumb: p.images?.[0]?.originalSrc || "" });
-      if (titleBox.current && !titleBox.current.value.trim()) titleBox.current.value = p.title.slice(0, 100);
-      if (kind !== "DEAL" && kind !== "SALE") { setPicked(true); setKind("LAUNCH"); }
-    } catch (e) {
-      setPickError("Shopify couldn't open the product list: " + (e?.message || e));
-    }
-  }
+  const [uploading, setUploading] = useState(false);
   const title = (e) => {
     if (!picked) setKind(/\bship/i.test(e.target.value) ? "SHIPPING" : "EVENT"); // "Shipping OUT Monday" gets the shipping color by itself
   };
@@ -155,7 +245,7 @@ export function EventForm({ event, today, busy, onCancel }) {
     <Form method="post" style={{ display: "grid", gap: 20, maxWidth: 640 }}>
       <input type="hidden" name="intent" value="event" />
       <input type="hidden" name="id" value={event?.id || ""} />
-      <label style={field}>Event title<input ref={titleBox} style={input} name="title" maxLength={100} required defaultValue={event?.title || ""} onInput={title} placeholder="Shipping OUT Monday" /></label>
+      <label style={field}>Event title<input style={input} name="title" maxLength={100} required defaultValue={event?.title || ""} onInput={title} placeholder="Shipping OUT Monday" /></label>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "center", justifyContent: "space-between" }}>
         <strong style={{ fontSize: 16 }}>Event Duration</strong>
@@ -185,17 +275,7 @@ export function EventForm({ event, today, busy, onCancel }) {
       <label style={field}>Event location<input style={input} name="location" maxLength={200} defaultValue={event?.location || ""} placeholder="Enter an event location (optional)" /></label>
       <DescriptionBox value={event?.notes || ""} />
 
-      <strong style={{ fontSize: 16, borderTop: "1px solid #dfe3e8", paddingTop: 20 }}>Product launch or deal (optional)</strong>
-      <input type="hidden" name="productId" value={product?.id || ""} />
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "center" }}>
-        {product?.thumb ? <img src={product.thumb} alt="" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }} /> : null}
-        {product ? <span style={{ flex: "1 1 180px", fontWeight: 600, overflowWrap: "anywhere" }}>{product.name}</span> : null}
-        <s-button onClick={pick}>{product ? "Change product" : "Pick a product"}</s-button>
-        {product ? <s-button onClick={() => setProduct(null)}>Remove</s-button> : null}
-      </div>
-      {pickError ? <span style={{ color: "#b3261e", fontSize: 14 }}>{pickError}</span> : null}
-      <span style={{ fontSize: 14, color: "#4a5560" }}>Customers see its photo, or its video if the product has one, with a countdown to the start time. The price and the shop button appear when it starts.</span>
-      <label style={field}>Deal (optional)<input style={input} name="deal" maxLength={80} defaultValue={event?.deal || ""} placeholder="%20 off today only" /></label>
+      <MediaBox event={event} canUpload={canUpload} scopes={scopes} onBusy={setUploading} />
       <div style={pair}>
         <label style={field}>Tag color
           <select style={input} name="kind" value={kind} onChange={(e) => { setPicked(true); setKind(e.target.value); }}>{KINDS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
@@ -206,7 +286,7 @@ export function EventForm({ event, today, busy, onCancel }) {
         <select style={input} name="hidden" defaultValue={event?.hidden ? "1" : "0"}><option value="0">Show: customers can see it</option><option value="1">Hide: only I can see it</option></select>
       </label>
       <div style={{ display: "flex", gap: 8 }}>
-        <s-button type="submit" variant="primary" disabled={busy || undefined}>{isEdit ? "Save event" : "Create event"}</s-button>
+        <s-button type="submit" variant="primary" disabled={busy || uploading || undefined}>{isEdit ? "Save event" : "Create event"}</s-button>
         <s-button onClick={onCancel}>Cancel</s-button>
       </div>
     </Form>
@@ -235,9 +315,9 @@ export function EventRow({ e, busy, onEdit, onCopy }) {
       <span style={{ background: kindOf(e.kind).color, color: "#fff", borderRadius: 6, padding: "3px 8px", fontSize: 12, fontWeight: 600 }}>{kindOf(e.kind).label}</span>
       <div style={{ flex: "1 1 220px", minWidth: 0 }}>
         <div style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{e.title}{e.hidden ? " (hidden)" : ""}</div>
-        <div style={{ fontSize: 14 }}>{dayText(e.next || e.startDay)}{span}, {timeLabel(e)}{e.product ? (e.product.ready ? "" : ". The product isn't live in your store yet: set it to Active in Shopify before it starts") : ""}{e.repeat === "NONE" ? "" : `. ${REPEATS.find((r) => r.key === e.repeat)?.label}`}</div>
+        <div style={{ fontSize: 14 }}>{dayText(e.next || e.startDay)}{span}, {timeLabel(e)}{e.media && !e.media.ready ? (e.media.failed ? ". Shopify couldn't use that file: edit this event and add another" : ". Shopify is getting the video ready") : ""}{e.repeat === "NONE" ? "" : `. ${REPEATS.find((r) => r.key === e.repeat)?.label}`}</div>
       </div>
-      {e.product?.thumb ? <img src={e.product.thumb} alt="" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 6 }} /> : null}
+      {e.media?.thumb ? <img src={e.media.thumb} alt="" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 6 }} /> : null}
       <s-button onClick={() => onEdit(e)}>Edit</s-button>
       <s-button onClick={() => onCopy(e)}>Copy</s-button>
       {sure
@@ -248,7 +328,7 @@ export function EventRow({ e, busy, onEdit, onCopy }) {
 }
 
 export default function Calendar() {
-  const { giveaways, settings, upcoming, past, today, page, preview } = useLoaderData();
+  const { canUpload, scopes, giveaways, settings, upcoming, past, today, page, preview } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const busy = useNavigation().state !== "idle";
@@ -275,7 +355,7 @@ export default function Calendar() {
       <s-page heading={form.event?.id ? `Edit Event - ${form.event.title}` : "Create Event"}>
         {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
         <s-section>
-          <EventForm key={form.key} event={form.event} today={today} busy={busy} onCancel={() => setForm(null)} />
+          <EventForm canUpload={canUpload} scopes={scopes} key={form.key} event={form.event} today={today} busy={busy} onCancel={() => setForm(null)} />
           <s-paragraph>Times are your store&rsquo;s time ({settings.timezone}).</s-paragraph>
         </s-section>
       </s-page>

@@ -421,8 +421,9 @@ model CalendarEvent {
   link        String?
   location    String?
   notes       String?
-  productId   String?  // a Shopify product launching that day
-  deal        String?  // "%20 off today only"
+  productId   String?  // pick-a-product version (tag calendar-product-launch); not used now
+  deal        String?  // same
+  mediaId     String?  // the picture or short video: a file in the store's own Shopify Files
   hidden      Boolean  @default(false) // only the owner sees it
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

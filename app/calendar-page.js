@@ -20,9 +20,6 @@ const CSS = `
 .hfc-hot{border-color:var(--hot);background:color-mix(in srgb,var(--hot) 18%,transparent);width:100%;font:inherit;text-align:left;cursor:pointer}
 .hfc-hot em{background:var(--hot)}.hfc-hot video{width:84px;height:84px;object-fit:cover;border-radius:10px;flex:none}
 .hfc-video{display:block;width:100%;max-height:min(420px,52vh);object-fit:contain;background:#000;border-radius:12px;margin:0 0 14px}
-.hfc-price{font-size:1.35em;font-weight:700}.hfc-price s{font-weight:400;opacity:.75;margin-left:8px;font-size:.8em}
-.hfc-deal{font-size:1.15em;font-weight:700}
-.hfc-count{font-variant-numeric:tabular-nums;font-weight:700}
 .hfc-thumb{display:block;width:100%;height:72px;object-fit:cover;border-radius:6px;cursor:pointer}
 .hfc-row .hfc-pic{width:64px;height:64px;object-fit:cover;border-radius:8px}
 .hfc-row.pic{grid-template-columns:56px 1fr 64px}
@@ -123,38 +120,15 @@ function client() {
   // A shipping list holds other people's names, so it stays on this page and is not copied into calendars.
   const words = (e) => (e.kind === "SHIPPING" ? "" : plainText(e.notes).slice(0, 1500));
   const openGame = (e) => Boolean(e.closes) && Date.parse(e.closes) > Date.now();
-  // A product launching or on deal that day.
+  // The picture or short video on an announcement.
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const image = (src, cls, alt) => { const i = el("img", cls); i.src = src; i.alt = alt; i.loading = "lazy"; i.onerror = () => i.remove(); return i; };
   function film(e, cls, big) {
     const v = el("video", cls);
-    v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = !calm; v.controls = big; v.preload = "metadata"; v.poster = e.poster || ""; v.src = e.video;
-    v.setAttribute("aria-label", "Video of " + e.product);
-    v.onerror = () => v.replaceWith(...(e.media ? [image(e.media, cls, e.product)] : []));
+    v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = !calm; v.controls = big; v.preload = "metadata"; v.poster = e.media || ""; v.src = e.video;
+    v.setAttribute("aria-label", "Video: " + e.title);
+    v.onerror = () => v.replaceWith(...(e.media ? [image(e.media, cls, e.title)] : []));
     return v;
-  }
-  const money = (n, e) => new Intl.NumberFormat(lang, { style: "currency", currency: e.currency }).format(n);
-  const left = (ms) => {
-    const s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60, p = (n, w) => n + " " + w + (n === 1 ? "" : "s");
-    return d ? p(d, "day") + " " + p(h, "hour") : h ? p(h, "hour") + " " + p(m, "minute") : m + ":" + String(s % 60).padStart(2, "0");
-  };
-  // Counts down to the launch (or to the end of a deal). At zero the page fetches the price and the buy button.
-  function countdown(e) {
-    const n = el("p", "hfc-count");
-    const target = Date.parse(e.live ? e.dealEnds || "" : e.launch);
-    if (e.ended) { n.textContent = "This deal has ended."; return n; }
-    if (e.live && !target) return null;
-    const tick = () => {
-      const ms = target - Date.now();
-      if (ms <= 0) {
-        const b = el("button", "", e.live ? "This deal has ended" : "It's live! Show me"); b.type = "button"; b.onclick = () => location.reload();
-        n.replaceChildren(b); return false;
-      }
-      n.textContent = (e.live ? "Deal ends in " : e.kind === "DEAL" ? "Deal starts in " : "Launches in ") + left(ms);
-      return true;
-    };
-    if (tick()) { const t = setInterval(() => { if ((n.isConnected || !n.dataset.seen) && tick()) n.dataset.seen = "1"; else clearInterval(t); }, 1000); }
-    return n;
   }
   const picture = (e, cls) => { const i = el("img", cls); i.src = e.photo; i.alt = "Prize: " + e.prize; i.onerror = () => i.remove(); return i; };
   const stamp = (iso) => iso.replace(/[-:]|\.\d+/g, "");
@@ -162,21 +136,12 @@ function client() {
     const tag = el("span", "hfc-tag", kind(e).label); tag.style.background = kind(e).color;
     box.append(tag, el("h3", "", e.title), el("p", "", when(e)));
     if (e.photo) box.append(picture(e, "hfc-photo"));
-    if (e.product) {
-      const c = countdown(e); if (c) box.append(c);
-      if (e.video) box.append(film(e, "hfc-video", true)); else if (e.media) box.append(image(e.media, "hfc-video", e.product));
-      if (e.product !== e.title && !e.title.includes(e.product)) box.append(el("p", "", e.product));
-    }
-    if (e.deal) box.append(el("p", "hfc-deal", e.deal));
-    if (e.price != null) {
-      const p = el("p", "hfc-price", (e.from ? "From " : "") + money(e.price, e)); if (e.was) p.append(el("s", "", money(e.was, e)));
-      if (e.soldOut) p.append(" Sold out"); box.append(p);
-    }
+    if (e.video) box.append(film(e, "hfc-video", true)); else if (e.media) box.append(image(e.media, "hfc-video", e.title));
     if (e.location) box.append(el("p", "", "Where: " + e.location));
     if (e.notes) { const body = el("div", "hfc-body"); drawText(body, e.notes); box.append(body); }
     const act = el("div", "hfc-act");
     if (e.link) {
-      const go = el("a", "hfc-go", e.kind === "AUCTION" ? "See the auctions" : openGame(e) ? "Enter free" : e.product && e.live && !e.ended && e.price != null ? (e.soldOut ? "See it" : "Shop it now") : e.prize ? "Watch it live" : "Take me there");
+      const go = el("a", "hfc-go", e.kind === "AUCTION" ? "See the auctions" : openGame(e) ? "Enter free" : e.prize ? "Watch it live" : "More info");
       go.href = e.link; go.style.background = kind(e).color; act.append(go);
     }
     if (!over(e) && e.kind !== "SHIPPING") {
@@ -215,12 +180,13 @@ function client() {
     w.append("Free giveaway", el("strong", "", win.prize ? "Win: " + win.prize : win.title), win.title.replace(/ giveaway$/, "") + ". Entries close " + win.closesText + " " + D.zone + ".");
     a.append(w, el("em", "", "Enter free")); top.append(a);
   }
-  const hot = D.items.find((e) => e.product && !e.ended && (over(e) ? false : (at(e.start) - at(D.today)) / 864e5 <= 21));
+  // The soonest announcement with a picture or video gets a banner too.
+  const hot = D.items.find((e) => (e.media || e.video) && !over(e) && (at(e.start) - at(D.today)) / 864e5 <= 21);
   if (hot) {
     const b = el("button", "hfc-win hfc-hot"), w = el("span"); b.type = "button"; b.style.setProperty("--hot", kind(hot).color);
     if (hot.video) b.append(film(hot, "", false)); else if (hot.thumb) b.append(image(hot.thumb, "", ""));
-    w.append(kind(hot).label, el("strong", "", hot.title), [hot.deal, hot.live ? (hot.start === hot.end ? "Out now" : "On now") : when(hot)].filter(Boolean).join(". ") + ".");
-    b.append(w, el("em", "", hot.live ? "See it" : "Take a look")); b.onclick = () => show([hot]); top.append(b);
+    w.append(kind(hot).label, el("strong", "", hot.title), hot.start === D.today ? "Today" + (hot.from ? ", " + hot.time + " " + D.zone : "") : when(hot));
+    b.append(w, el("em", "", "See details")); b.onclick = () => show([hot]); top.append(b);
   }
   const next = D.items.find((e) => e !== win && e !== hot && !over(e) && (e.from ? Date.parse(e.to) > Date.now() : true));
   if (next) {

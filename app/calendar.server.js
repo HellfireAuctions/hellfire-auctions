@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import prisma from "./db.server.js";
 import { cached } from "./live-cache.server.js";
-import { productsFor } from "./launch.server.js";
+import { mediaFor } from "./calendar-media.server.js";
 import { giveawaysFor } from "./giveaways.server.js";
 import { MAX_EVENTS, calendarView, readEvent, validZone } from "./calendar-core.js";
 
@@ -71,9 +71,9 @@ export async function calendarPageData(shop, now = new Date(), all = false) {
         where: { shop, isTest: false, endsAt: { gt: new Date() }, status: { notIn: ["CANCELLED", "DRAFT"] } }, select: { endsAt: true }, take: 2000,
       }))
     : [];
-  const [extra, products] = await Promise.all([
+  const [extra, media] = await Promise.all([
     giveawaysFor(shop, settings.timezone, now.getTime()),
-    productsFor(shop, events.filter((e) => !e.hidden).map((e) => e.productId)),
+    mediaFor(shop, events.filter((e) => !e.hidden).map((e) => e.mediaId)),
   ]);
-  return { settings, view: calendarView({ events, auctions, extra, products, tz: settings.timezone, now }) };
+  return { settings, view: calendarView({ events, auctions, extra, media, tz: settings.timezone, now }) };
 }

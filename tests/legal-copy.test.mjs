@@ -11,7 +11,7 @@ const pricing = read("app/routes/pricing.jsx");
 const live = read("app/routes/app.live.jsx");
 
 // ---- privacy ----
-assert.ok(privacy.includes("Effective October 15, 2026"), "privacy has the new date");
+assert.ok(privacy.includes("Effective December 29, 2026"), "privacy has the new date");
 assert.ok(!/run timed,\s+timed auctions/.test(privacy), "the repeated word is gone");
 for (const needed of ["Live Drops shows, items, claims and invoice records", "Live Drops claims and invoice records", "Auction and Live Drops records", "<strong>Cloudflare</strong>", "camera and microphone", "live shows are stopped", "claim items in a Live Drops show"]) assert.ok(privacy.includes(needed), "privacy says: " + needed);
 assert.ok(/not recorded or stored by us/.test(privacy), "and that video is not recorded");

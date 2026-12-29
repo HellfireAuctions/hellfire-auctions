@@ -13,7 +13,7 @@ export default function Privacy() {
       <div style={S.hero}>
         <div style={{ fontSize: 13, letterSpacing: "0.12em", textTransform: "uppercase", color: "#ffd60a", fontWeight: 700 }}>Hellfire Auctions</div>
         <h1 style={{ margin: "6px 0 4px", fontSize: 32 }}>Privacy Policy</h1>
-        <div>Effective October 15, 2026</div>
+        <div>Effective December 29, 2026</div>
       </div>
 
       <p>
@@ -42,7 +42,8 @@ export default function Privacy() {
         <li>A record that a notice was sent (customer ID, auction, notice type and time), so nobody receives the same notice twice.</li>
         <li>The bidder&rsquo;s preferred language (for example Spanish), read from their Shopify customer account when we send an email so the email is in their language. We do not store it.</li>
         <li>A record of each unpaid sale (customer ID and auction). If a winner does not pay within the payment window, the merchant can see how many unpaid sales that bidder has, and can choose to have the App block bidders who reach a limit the merchant sets. These records are deleted with the customer&rsquo;s other data.</li>
-        <li>Totals only, such as &ldquo;7 bidders&rdquo; and &ldquo;12 watching&rdquo;, are shown to shoppers on an auction. Names are never shown.</li>
+        <li>Only in stores that turn on Live Carts: what is in a shopper&rsquo;s cart (items, quantities and total), when it changed, whether it was bought, and, when the shopper is signed in or has started checking out, their customer ID, name and email. Only the merchant sees this. It is deleted automatically after 2 weeks.</li>
+          <li>Totals only, such as &ldquo;7 bidders&rdquo; and &ldquo;12 watching&rdquo;, are shown to shoppers on an auction. Names are never shown.</li>
         <li>When an auction ends, the winner&rsquo;s Shopify customer ID is used to create a Shopify draft order and invoice in the merchant&rsquo;s store.</li>
         <li>In a Live Drops show: the shopper&rsquo;s Shopify customer ID, each item they claim (the item, quantity and time), and whether their combined invoice was sent and paid. When the show ends, the customer ID is used to create one Shopify draft order and invoice for everything that shopper claimed. As with auctions, we do not store email addresses. An unpaid Live Drops invoice counts as an unpaid sale, in the same way as an unpaid auction.</li>
       </ul>
@@ -74,8 +75,8 @@ export default function Privacy() {
       <h2 style={S.h2}>5. Retention and deletion</h2>
       <ul>
         <li>When a merchant uninstalls the App, their store&rsquo;s access credentials are removed right away and their open auctions and live shows are stopped.</li>
-        <li>When Shopify sends the store data-erasure request (about 48 hours after uninstall), we delete that store&rsquo;s auctions, bids, notice records, Live Drops shows, items, claims and invoice records, settings and plan record.</li>
-        <li>When Shopify sends a customer data-erasure request, we delete that customer&rsquo;s bids, Live Drops claims and invoice records, and notice records, and remove them as a recorded winner.</li>
+        <li>When Shopify sends the store data-erasure request (about 48 hours after uninstall), we delete that store&rsquo;s auctions, bids, notice records, Live Drops shows, items, claims and invoice records, settings, calendar, Live Carts and plan record.</li>
+        <li>When Shopify sends a customer data-erasure request, we delete that customer&rsquo;s bids, Live Drops claims and invoice records, and notice records, remove them as a recorded winner, and remove their name and details from Live Carts.</li>
         <li>Auction and Live Drops records, including bids, claims and notice records, are also deleted automatically 24 months after the auction or show ends.</li>
         <li>Encrypted weekly backups are kept for up to 30 days, so a record erased on request can remain in a backup for that long.</li>
         <li>Each bidder's choices about optional emails (outbid alerts, reminders, results) are stored so we respect them, and are deleted with the rest of their data.</li>

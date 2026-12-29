@@ -4,6 +4,8 @@ import { authenticate } from "../shopify.server";
 import { getShopPlan } from "../plans.server";
 import { shopCurrency } from "../currency.server";
 import { computeAnalytics, insights } from "../analytics";
+import { cartsAllowed } from "../live-carts.server";
+import AnalyticsTabs from "../analytics-tabs";
 
 // Seller analytics: how the store's auctions are really performing. Everyone sees the headline numbers; the deeper
 // views (best times to end, top buyers, plain-language advice) are part of the Inferno plan.
@@ -48,6 +50,7 @@ export const loader = async ({ request }) => {
   const full = plan.key === "INFERNO";
   return {
     days,
+    showCarts: cartsAllowed(shop),
     full,
     result,
     tips: full ? insights(result) : [],
@@ -83,7 +86,7 @@ function Locked({ title }) {
 }
 
 export default function Analytics() {
-  const { days, full, result, tips, shop, currency, truncated, timeZone } = useLoaderData();
+  const { days, showCarts, full, result, tips, shop, currency, truncated, timeZone } = useLoaderData();
   const t = result.totals;
   const money = (v) => {
     try {
@@ -98,6 +101,7 @@ export default function Analytics() {
 
   return (
     <s-page heading="Analytics">
+      {showCarts ? <AnalyticsTabs current="reports" /> : null}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
         {PERIODS.map((p) => (
           <Link key={p} to={`/app/analytics?days=${p}`} style={{ padding: "6px 14px", borderRadius: 20, border: "1px solid #8a8a8a", textDecoration: "none", background: p === days ? "#303030" : "#fff", color: p === days ? "#fff" : "#303030", fontWeight: 600 }}>

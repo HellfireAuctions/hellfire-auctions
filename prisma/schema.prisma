@@ -430,3 +430,11 @@ model CalendarEvent {
 
   @@index([shop, startDay])
 }
+
+// Live carts: what is in shoppers' carts, kept for 2 weeks (see live-carts.server.js).
+model LiveCartBook {
+  shop      String   @id
+  enabled   Boolean  @default(false)
+  carts     Json     @default("{}")
+  updatedAt DateTime @updatedAt
+}

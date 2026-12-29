@@ -129,6 +129,36 @@ html:has(#hellfire-auction-runtime[data-auction-product="true"]) product-price {
 })();
 </script>
 
+{%- comment -%} Live Carts: tells the app once which cart belongs to this signed-in shopper, so the owner sees a name instead of
+  "Guest". Only in stores that turned Live Carts on; other stores are asked once and then left alone for 6 hours. {%- endcomment -%}
+{%- if customer -%}
+<script>
+(function () {
+  try {
+    var K = "hf_cart_hello", off = Number(localStorage.getItem(K + "_off") || 0), busy = false;
+    if (Date.now() - off < 6 * 3600 * 1000) return;
+    var tell = function () {
+      var m = document.cookie.match(/(?:^|; )cart=([^;]+)/), t = m ? decodeURIComponent(m[1]).split("?")[0] : "";
+      var last = String(sessionStorage.getItem(K) || "").split("|");
+      if (!t || busy || (last[0] === t && Date.now() - Number(last[1]) < 30 * 60 * 1000)) return;
+      busy = true;
+      fetch("/apps/hellfire-auctions/cart-hello", { method: "POST", credentials: "same-origin", body: new URLSearchParams({ cart: t }), headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          busy = false;
+          if (!d) return;
+          sessionStorage.setItem(K, t + "|" + Date.now());
+          if (!d.on) { localStorage.setItem(K + "_off", String(Date.now())); clearInterval(timer); }
+        })
+        .catch(function () { busy = false; });
+    };
+    var timer = setInterval(tell, 5000);
+    tell();
+  } catch (e) {}
+})();
+</script>
+{%- endif -%}
+
 {%- comment -%} Product-card auction badges: separate script, always on with this embed. {%- endcomment -%}
 <script type="application/json" id="hellfire-auction-cards-config">
   {"endpoint": "/apps/hellfire-auctions/auction-cards", "currency": {{ shop.currency | json }}, "locale": {{ request.locale.iso_code | json }}}

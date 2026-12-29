@@ -5,6 +5,7 @@ import { liveDropsDataFor, eraseCustomerLiveDrops, eraseShopLiveDrops } from "..
 import { readWebhook, guardWebhook } from "../webhook-guard.server";
 import { customerData, forgetCustomer, forgetShop } from "../rewards.server";
 import { forgetCalendar } from "../calendar.server";
+import { forgetCartCustomer, forgetCarts } from "../live-carts.server";
 
 // Rewards: points balance, tier and history (shown in the customer's data report).
 async function rewardsDataFor(shop, customerId) {
@@ -61,6 +62,7 @@ export const action = async ({ request }) => {
         await db.auctionNotification.deleteMany({ where: { customerId } });
         await eraseCustomerLiveDrops({ shop, customerId });
         await forgetCustomer(shop, customerId);
+        await forgetCartCustomer(shop, customerId);
         await db.auction.updateMany({
           where: { shop, winnerId: { in: [customerId, `gid://shopify/Customer/${customerId}`] } },
           data: { winnerId: null },
@@ -83,6 +85,7 @@ export const action = async ({ request }) => {
       await eraseShopLiveDrops({ shop });
       await forgetShop(shop);
       await forgetCalendar(shop);
+      await forgetCarts(shop);
       console.log(`[compliance] shop data erased for ${shop}`);
       break;
     }

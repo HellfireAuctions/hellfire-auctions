@@ -6,16 +6,17 @@ import { authenticate } from "../shopify.server";
 import { isNetworkError, isSessionExpired, mayReauth } from "../network-error";
 import { rewardsAllowed } from "../rewards-shopify.server";
 import { calendarAllowed } from "../calendar.server";
+import { cartsAllowed } from "../live-carts.server";
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
 
   // eslint-disable-next-line no-undef
-  return { apiKey: process.env.SHOPIFY_API_KEY || "", showRewards: rewardsAllowed(session?.shop), showCalendar: calendarAllowed(session?.shop) };
+  return { apiKey: process.env.SHOPIFY_API_KEY || "", showRewards: rewardsAllowed(session?.shop), showCalendar: calendarAllowed(session?.shop), showCarts: cartsAllowed(session?.shop) };
 };
 
 export default function App() {
-  const { apiKey, showRewards, showCalendar } = useLoaderData();
+  const { apiKey, showRewards, showCalendar, showCarts } = useLoaderData();
 
   return (
     <AppProvider embedded apiKey={apiKey}>
@@ -24,7 +25,7 @@ export default function App() {
         <s-link href="/app/add-auction">Add auction</s-link>
         <s-link href="/app/auctions">Live auctions</s-link>
         <s-link href="/app/live">Live Drops (beta)</s-link>
-        <s-link href="/app/analytics">Analytics</s-link>
+        <s-link href={showCarts ? "/app/carts" : "/app/analytics"}>Analytics</s-link>
         {showRewards ? <s-link href="/app/rewards">Rewards (beta)</s-link> : null}
         {showCalendar ? <s-link href="/app/calendar">Calendar (beta)</s-link> : null}
         <s-link href="/app/settings">Settings</s-link>

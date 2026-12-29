@@ -19,7 +19,7 @@ const CSS = `
 @media(max-width:749px){.hfc-win>span{flex-basis:160px}.hfc-win em{flex:1 1 100%}}
 .hfc-hot{border-color:var(--hot);background:color-mix(in srgb,var(--hot) 18%,transparent);width:100%;font:inherit;text-align:left;cursor:pointer}
 .hfc-hot em{background:var(--hot)}.hfc-hot video{width:84px;height:84px;object-fit:cover;border-radius:10px;flex:none}
-.hfc-video{display:block;width:100%;max-height:min(420px,52vh);object-fit:contain;background:#000;border-radius:12px;margin:0 0 14px}
+.hfc-video{display:block;width:100%;max-height:min(420px,44vh);object-fit:contain;background:#000;border-radius:12px;margin:0 0 14px}
 .hfc-thumb{display:block;width:100%;height:72px;object-fit:cover;border-radius:6px;cursor:pointer}
 .hfc-row .hfc-pic{width:64px;height:64px;object-fit:cover;border-radius:8px}
 .hfc-row.pic{grid-template-columns:56px 1fr 64px}
@@ -54,6 +54,9 @@ const CSS = `
 .hfc-pop>div{padding:24px}.hfc-pop h3{margin:6px 0 6px;font-size:1.5em;line-height:1.25;overflow-wrap:anywhere}
 .hfc-pop p{margin:0 0 14px;white-space:pre-line;overflow-wrap:anywhere}
 .hfc-body{margin:0 0 14px;line-height:1.5;overflow-wrap:anywhere}
+.hfc-pop .hfc-row{display:grid;justify-content:stretch;padding:12px 14px}
+.hfc-pop .hfc-x{position:sticky;top:12px;z-index:2;float:right;width:48px;height:48px;min-height:48px;padding:0;margin:12px 12px 0 8px;border:2px solid currentColor;border-radius:50%;background:var(--ground);font-size:26px;line-height:1;touch-action:manipulation}
+.hfc-pop .hfc-x:hover{background:var(--ground);opacity:.85}
 .hfc-act{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}
 .hfc-pop .hfc-go{color:#fff;border:0;font-weight:700}
 @media(max-width:749px){.hfc{padding:24px 14px 88px}.hfc-day{min-height:52px;align-items:center;gap:3px;padding:4px 2px}.hfc-chip,.hfc-more{display:none}.hfc-day:has(.hfc-chip){cursor:pointer}.hfc-dots{display:flex!important}.hfc-dow{padding:6px 0;font-size:.75em}.hfc-list{display:block}.hfc-bar h2{font-size:1.35em}.hfc-bar button{padding:0 10px}}
@@ -112,7 +115,10 @@ function client() {
       for (const e of list) { const b = row(e); b.style.marginBottom = "8px"; box.append(b); }
       const act = el("div", "hfc-act"); act.append(closer()); box.append(act);
     }
-    pop.replaceChildren(box);
+    const x = el("button", "hfc-x", "✕"); // always in the corner, however long the list or tall the picture
+    x.type = "button"; x.setAttribute("aria-label", "Close"); x.onclick = () => pop.close();
+    pop.style.setProperty("--ground", ground());
+    pop.replaceChildren(x, box);
     if (!pop.open) pop.showModal();
     box.tabIndex = -1; box.style.outline = "none"; box.focus({ preventScroll: true }); pop.scrollTop = 0; // a long list opens at its top
   }

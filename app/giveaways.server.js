@@ -23,8 +23,11 @@ async function read(shop, base) {
       const s = await res.json();
       hit.state = { game: s.game, past: s.past, run: Boolean(s.run) }; // the names of the people who entered are not kept
     })
-    .catch((error) => console.error("[calendar] giveaways could not be read:", error?.message || error))
-    .finally(() => { hit.at = Date.now(); hit.busy = null; });
+    .then(() => { hit.at = Date.now(); }, (error) => {
+      console.error("[calendar] giveaways could not be read:", error?.message || error);
+      hit.at = Date.now() - FRESH_MS + 10_000; // try again in 10 seconds
+    })
+    .finally(() => { hit.busy = null; });
   await hit.busy;
   return hit.state;
 }

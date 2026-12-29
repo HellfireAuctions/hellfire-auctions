@@ -1,11 +1,15 @@
 // Store calendar: the plain rules (no database, no Shopify). Days and times are kept as the store's own wall clock
 // ("2027-01-15", "20:00"), so an 8 PM show stays 8 PM when the clocks change.
 
+import { PRODUCT_ID, launchFields } from "./launch-core.js";
+
 export const KINDS = [
   { key: "EVENT", label: "Event", color: "#c2410c" },
   { key: "SALE", label: "Sale", color: "#b91c1c" },
   { key: "LIVE", label: "Live show", color: "#7e22ce" },
   { key: "GIVEAWAY", label: "Giveaway", color: "#15803d" },
+  { key: "LAUNCH", label: "New launch", color: "#be185d" },
+  { key: "DEAL", label: "Deal of the day", color: "#92580a" },
   { key: "SHIPPING", label: "Shipping", color: "#1d4ed8" },
   { key: "CLOSED", label: "Closed", color: "#4b5563" },
 ];
@@ -104,7 +108,8 @@ export function readEvent(input) {
   return {
     event: {
       title, kind: KINDS.some((k) => k.key === input.kind) ? input.kind : "EVENT", startDay, endDay, startTime, endTime,
-      repeat, repeatUntil, link, hidden: input.hidden === true || input.hidden === "1", notes, location: String(input.location || "").replace(/\s+/g, " ").trim().slice(0, 200) || null,
+      repeat, repeatUntil, link, productId: PRODUCT_ID.test(input.productId || "") ? input.productId : null, deal: String(input.deal || "").replace(/\s+/g, " ").trim().slice(0, 80) || null,
+      hidden: input.hidden === true || input.hidden === "1", notes, location: String(input.location || "").replace(/\s+/g, " ").trim().slice(0, 200) || null,
     },
   };
 }
@@ -132,7 +137,7 @@ export function occurrences(e, from, to) {
 }
 
 // What the store page draws: every event day by day, plus one line per day on which auctions end.
-export function calendarView({ events, auctions = [], extra = [], tz = DEFAULT_TZ, now = new Date(), monthsBack = 1, monthsAhead = 12 }) {
+export function calendarView({ events, auctions = [], extra = [], products = new Map(), tz = DEFAULT_TZ, now = new Date(), monthsBack = 1, monthsAhead = 12 }) {
   const today = dayIn(now, tz);
   const [y, m] = today.split("-").map(Number);
   const from = new Date(Date.UTC(y, m - 1 - monthsBack, 1)).toISOString().slice(0, 10);
@@ -149,6 +154,11 @@ export function calendarView({ events, auctions = [], extra = [], tz = DEFAULT_T
         const f = e.endTime ? localToUtc(end, e.endTime, tz) : span ? localToUtc(addDays(end, 1), "00:00", tz) : new Date(s.getTime() + 3_600_000);
         item.from = s.toISOString();
         item.to = f.toISOString();
+      }
+      if (e.productId || e.deal) {
+        const startMs = Date.parse(item.from || localToUtc(start, "00:00", tz).toISOString());
+        const endMs = item.from && (e.endTime || span) ? Date.parse(item.to) : localToUtc(addDays(end, 1), "00:00", tz).getTime();
+        Object.assign(item, launchFields(e, products.get(e.productId), { startMs, endMs, now: now.getTime() }));
       }
       items.push(item);
     }

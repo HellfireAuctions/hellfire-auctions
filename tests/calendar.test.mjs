@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readEvent, occurrences, calendarView, localToUtc, cleanLink, timeLabel, dayIn } from "../app/calendar-core.js";
+import { readProducts } from "../app/launch-core.js";
 import { giveawayItems } from "../app/giveaways.js";
 import { parseText, plainText } from "../app/calendar-text.js";
 import { calendarPage } from "../app/calendar-page.js";
@@ -75,4 +76,22 @@ assert.equal(games[1].start, "2026-12-24"); // 9:05 PM Eastern is still that eve
 assert.equal(giveawayItems(feed, "b", "America/New_York", 1798768680001)[0].closes, undefined, "no Enter button once entries close");
 for (const bad of [null, {}, { game: null }, { game: { startAt: "x" }, past: "no" }, { past: [null, {}] }]) assert.deepEqual(giveawayItems(bad, "b", "America/New_York"), []);
 assert.equal(calendarView({ events: [], extra: games, now }).items.length, 2);
+
+// a product launch: nothing about the price or the address leaks before the moment, everything shows after
+const pid = "gid://shopify/Product/42";
+const node = { id: pid, title: "Dragon Soul Torch", handle: "dragon", status: "ACTIVE", onlineStoreUrl: "https://s.test/products/dragon", tracksInventory: true, totalInventory: 3, featuredMedia: { preview: { image: { url: "https://cdn.test/a.jpg?v=1" } } },
+  priceRangeV2: { minVariantPrice: { amount: "99.0", currencyCode: "USD" }, maxVariantPrice: { amount: "99.0" } }, compareAtPriceRange: { maxVariantCompareAtPrice: { amount: "125.0" } },
+  media: { nodes: [{ mediaContentType: "IMAGE" }, { mediaContentType: "VIDEO", preview: { image: { url: "https://cdn.test/p.jpg" } }, sources: [{ url: "https://cdn.test/1080.mp4", mimeType: "video/mp4", height: 1080 }, { url: "https://cdn.test/480.mp4", mimeType: "video/mp4", height: 480 }, { url: "https://cdn.test/x.m3u8", mimeType: "application/x-mpegURL", height: 480 }] }] } };
+const drop = ok({ title: "Dragon Soul drop", kind: "LAUNCH", startDay: "2026-12-28", startTime: "20:00", productId: pid, deal: "%20 off" });
+const at = (iso, e = drop, n = node) => calendarView({ events: [e], products: readProducts([n]), now: new Date(iso) }).items[0];
+const before = at("2026-12-28T20:00:00Z"), after = at("2026-12-29T01:00:01Z");
+assert.equal(before.video, "https://cdn.test/480.mp4");
+assert.ok(!before.live && before.price === undefined && !JSON.stringify(before).includes("/products/"));
+assert.deepEqual([after.live, after.price, after.was, after.link, after.soldOut], [true, 99, 125, "/products/dragon", false]);
+assert.equal(at("2026-12-29T01:00:01Z", drop, { ...node, status: "DRAFT", onlineStoreUrl: null }).price, undefined, "a draft never gets a button");
+const deal = ok({ title: "Deal", kind: "DEAL", startDay: "2026-12-28", allDay: "1", productId: pid });
+assert.equal(at("2026-12-28T05:00:01Z", deal).live, true);
+assert.equal(at("2026-12-29T05:00:01Z", deal).ended, true);
+assert.equal(ok({ ...base, productId: "javascript:1" }).productId, null);
+assert.equal(calendarView({ events: [drop], now }).items[0].title, "Dragon Soul drop", "still shows if Shopify can't be reached");
 console.log("calendar: all good");

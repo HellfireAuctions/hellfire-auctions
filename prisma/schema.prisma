@@ -421,6 +421,8 @@ model CalendarEvent {
   link        String?
   location    String?
   notes       String?
+  productId   String?  // a Shopify product launching that day
+  deal        String?  // "%20 off today only"
   hidden      Boolean  @default(false) // only the owner sees it
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

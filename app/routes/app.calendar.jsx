@@ -3,6 +3,7 @@ import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "re
 import { authenticate } from "../shopify.server";
 import { calendarAllowed, deleteCalendarEvent, getCalendar, previewKey, saveCalendarEvent, saveCalendarSettings, showCalendarEvent } from "../calendar.server";
 import { drawText, readText } from "../calendar-text";
+import { productsFor } from "../launch.server";
 import { giveawayPage } from "../giveaways.server";
 import { KINDS, MAX_NOTES, REPEATS, dayIn, occurrences, addDays, timeLabel, validZone } from "../calendar-core";
 
@@ -27,7 +28,9 @@ export const loader = async ({ request }) => {
     settings.timezone = zone;
   }
   const today = dayIn(new Date(), settings.timezone);
-  const rows = events.map((e) => ({ ...e, next: occurrences(e, today, addDays(today, 800))[0] || null }));
+  const products = await productsFor(shop, events.map((e) => e.productId));
+  const show = (p) => (p ? { name: p.name, thumb: p.thumb, video: Boolean(p.video), ready: Boolean(p.path) } : null);
+  const rows = events.map((e) => ({ ...e, product: show(products.get(e.productId)), next: occurrences(e, today, addDays(today, 800))[0] || null }));
   const upcoming = rows.filter((e) => e.next).sort((a, b) => (a.next + (a.startTime || "") < b.next + (b.startTime || "") ? -1 : 1));
   const past = rows.filter((e) => !e.next).reverse();
   const page = `https://${shop}/apps/hellfire-auctions/calendar`;
@@ -124,6 +127,23 @@ export function EventForm({ event, today, busy, onCancel }) {
   const [repeat, setRepeat] = useState(event?.repeat || "NONE");
   const [kind, setKind] = useState(event?.kind || "EVENT");
   const [picked, setPicked] = useState(Boolean(event));
+  const [product, setProduct] = useState(event?.productId ? { id: event.productId, ...(event.product || { name: "Product", thumb: "" }) } : null);
+  const [pickError, setPickError] = useState(null);
+  const titleBox = useRef(null);
+  async function pick() {
+    setPickError(null);
+    try {
+      // eslint-disable-next-line no-undef
+      const chosen = await shopify.resourcePicker({ type: "product", action: "select", multiple: false, filter: { variants: false } });
+      const p = chosen?.[0];
+      if (!p) return;
+      setProduct({ id: p.id, name: p.title, thumb: p.images?.[0]?.originalSrc || "" });
+      if (titleBox.current && !titleBox.current.value.trim()) titleBox.current.value = p.title.slice(0, 100);
+      if (kind !== "DEAL" && kind !== "SALE") { setPicked(true); setKind("LAUNCH"); }
+    } catch (e) {
+      setPickError("Shopify couldn't open the product list: " + (e?.message || e));
+    }
+  }
   const title = (e) => {
     if (!picked) setKind(/\bship/i.test(e.target.value) ? "SHIPPING" : "EVENT"); // "Shipping OUT Monday" gets the shipping color by itself
   };
@@ -135,7 +155,7 @@ export function EventForm({ event, today, busy, onCancel }) {
     <Form method="post" style={{ display: "grid", gap: 20, maxWidth: 640 }}>
       <input type="hidden" name="intent" value="event" />
       <input type="hidden" name="id" value={event?.id || ""} />
-      <label style={field}>Event title<input style={input} name="title" maxLength={100} required defaultValue={event?.title || ""} onInput={title} placeholder="Shipping OUT Monday" /></label>
+      <label style={field}>Event title<input ref={titleBox} style={input} name="title" maxLength={100} required defaultValue={event?.title || ""} onInput={title} placeholder="Shipping OUT Monday" /></label>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "center", justifyContent: "space-between" }}>
         <strong style={{ fontSize: 16 }}>Event Duration</strong>
@@ -164,6 +184,18 @@ export function EventForm({ event, today, busy, onCancel }) {
       <strong style={{ fontSize: 16, borderTop: "1px solid #dfe3e8", paddingTop: 20 }}>Event Details</strong>
       <label style={field}>Event location<input style={input} name="location" maxLength={200} defaultValue={event?.location || ""} placeholder="Enter an event location (optional)" /></label>
       <DescriptionBox value={event?.notes || ""} />
+
+      <strong style={{ fontSize: 16, borderTop: "1px solid #dfe3e8", paddingTop: 20 }}>Product launch or deal (optional)</strong>
+      <input type="hidden" name="productId" value={product?.id || ""} />
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "center" }}>
+        {product?.thumb ? <img src={product.thumb} alt="" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }} /> : null}
+        {product ? <span style={{ flex: "1 1 180px", fontWeight: 600, overflowWrap: "anywhere" }}>{product.name}</span> : null}
+        <s-button onClick={pick}>{product ? "Change product" : "Pick a product"}</s-button>
+        {product ? <s-button onClick={() => setProduct(null)}>Remove</s-button> : null}
+      </div>
+      {pickError ? <span style={{ color: "#b3261e", fontSize: 14 }}>{pickError}</span> : null}
+      <span style={{ fontSize: 14, color: "#4a5560" }}>Customers see its photo, or its video if the product has one, with a countdown to the start time. The price and the shop button appear when it starts.</span>
+      <label style={field}>Deal (optional)<input style={input} name="deal" maxLength={80} defaultValue={event?.deal || ""} placeholder="%20 off today only" /></label>
       <div style={pair}>
         <label style={field}>Tag color
           <select style={input} name="kind" value={kind} onChange={(e) => { setPicked(true); setKind(e.target.value); }}>{KINDS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
@@ -203,8 +235,9 @@ export function EventRow({ e, busy, onEdit, onCopy }) {
       <span style={{ background: kindOf(e.kind).color, color: "#fff", borderRadius: 6, padding: "3px 8px", fontSize: 12, fontWeight: 600 }}>{kindOf(e.kind).label}</span>
       <div style={{ flex: "1 1 220px", minWidth: 0 }}>
         <div style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{e.title}{e.hidden ? " (hidden)" : ""}</div>
-        <div style={{ fontSize: 14 }}>{dayText(e.next || e.startDay)}{span}, {timeLabel(e)}{e.repeat === "NONE" ? "" : `. ${REPEATS.find((r) => r.key === e.repeat)?.label}`}</div>
+        <div style={{ fontSize: 14 }}>{dayText(e.next || e.startDay)}{span}, {timeLabel(e)}{e.product ? (e.product.ready ? "" : ". The product isn't live in your store yet: set it to Active in Shopify before it starts") : ""}{e.repeat === "NONE" ? "" : `. ${REPEATS.find((r) => r.key === e.repeat)?.label}`}</div>
       </div>
+      {e.product?.thumb ? <img src={e.product.thumb} alt="" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 6 }} /> : null}
       <s-button onClick={() => onEdit(e)}>Edit</s-button>
       <s-button onClick={() => onCopy(e)}>Copy</s-button>
       {sure

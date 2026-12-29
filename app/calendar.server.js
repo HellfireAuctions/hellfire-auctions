@@ -62,8 +62,10 @@ export function previewOk(shop, key) {
 }
 
 // The shoppers' page. Rows stay in memory until something changes, so browsing never wakes the database.
-export async function calendarPageData(shop, now = new Date()) {
-  const { settings, events } = await cached("calendar:" + shop, () => getCalendar(shop));
+// With `all` (the owner's private preview) hidden events are drawn too.
+export async function calendarPageData(shop, now = new Date(), all = false) {
+  const { settings, events: saved } = await cached("calendar:" + shop, () => getCalendar(shop));
+  const events = all ? saved.map((e) => ({ ...e, hidden: false })) : saved;
   const auctions = settings.showAuctions
     ? await cached("calendar-auctions:" + shop, () => prisma.auction.findMany({
         where: { shop, isTest: false, endsAt: { gt: new Date() }, status: { notIn: ["CANCELLED", "DRAFT"] } }, select: { endsAt: true }, take: 2000,

@@ -54,7 +54,7 @@ assert.equal(view.items.find((i) => i.title === "New Year").from, "2027-01-01T01
 
 // the owner's words can never run as Liquid or HTML
 const nasty = ok({ ...base, title: "{{ shop.email }}</script><img src=x onerror=alert(1)>", notes: "{% endraw %}{{ customer }}" });
-const html = calendarPage({ settings: { heading: "{{ shop.email }}<b>", intro: "{% raw %}", enabled: true }, view: calendarView({ events: [nasty], now }) });
+const html = calendarPage({ settings: { heading: "{{ shop.email }}<b>", intro: "{% raw %}", enabled: true }, preview: true, view: calendarView({ events: [nasty], now }) });
 assert.ok(!html.includes("{{"), "no liquid output tags");
 assert.equal(html.match(/\{%/g).length, 3, "only our own liquid tags");
 assert.ok(!html.includes("onerror=alert"));

@@ -273,7 +273,7 @@ export function calendarPage({ settings, view, preview = false }) {
   return `{% layout 'theme' %}
 <style>${CSS}</style>
 <div class="hfc page-width">
-  ${preview && !settings.enabled ? `<p style="border:2px dashed;padding:10px 14px;border-radius:10px">Preview: only you can see this page until you turn the calendar on.</p>` : ""}
+  ${preview ? `<p style="border:2px dashed;padding:10px 14px;border-radius:10px">Private preview: this is your view, with hidden events included. Customers don't see those${settings.enabled ? "" : ", or this page until you turn the calendar on"}.</p>` : ""}
   <h1>${esc(settings.heading)}</h1>
   ${settings.intro ? `<p class="hfc-intro">${esc(settings.intro)}</p>` : ""}
   <div id="hf-calendar" data-cal="${data}"><p>Loading the calendar&hellip;</p></div>

@@ -10,7 +10,7 @@ export const loader = async ({ request }) => {
   const headers = { "Content-Type": "application/liquid", "Cache-Control": "private, no-store" };
   if (shop && calendarAllowed(shop)) {
     const preview = previewOk(shop, url.searchParams.get("preview"));
-    const { settings, view } = await calendarPageData(shop);
+    const { settings, view } = await calendarPageData(shop, new Date(), preview);
     if (settings.enabled || preview) return new Response(calendarPage({ settings, view, preview }), { headers });
   }
   return new Response(`{% layout 'theme' %}<div class="page-width" style="padding:40px 20px"><p>The calendar isn't available right now.</p></div>`, { headers });

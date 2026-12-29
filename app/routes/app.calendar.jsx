@@ -46,7 +46,7 @@ export const action = async ({ request }) => {
   if (intent === "event") {
     const id = String(form.get("id") || "");
     const r = await saveCalendarEvent(shop, id, Object.fromEntries(form));
-    return r.error ? { error: r.error } : { message: `"${r.event.title}" is ${id ? "updated" : "on the calendar"}.`, saved: Date.now() };
+    return r.error ? { error: r.error } : { message: `"${r.event.title}" is ${r.event.hidden ? "saved and hidden. Only you can see it" : id ? "updated" : "on the calendar"}.`, saved: Date.now() };
   }
   if (intent === "delete") {
     await deleteCalendarEvent(shop, String(form.get("id") || ""));
@@ -134,7 +134,7 @@ export function EventForm({ event, today, busy, onCancel }) {
     setPickError(null);
     try {
       // eslint-disable-next-line no-undef
-      const chosen = await shopify.resourcePicker({ type: "product", action: "select", multiple: false, filter: { variants: false } });
+      const chosen = await shopify.resourcePicker({ type: "product", action: "select", multiple: false, filter: { variants: false, archived: false } });
       const p = chosen?.[0];
       if (!p) return;
       setProduct({ id: p.id, name: p.title, thumb: p.images?.[0]?.originalSrc || "" });
@@ -299,6 +299,7 @@ export default function Calendar() {
         {settings.enabled ? <s-paragraph>{page}</s-paragraph> : null}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
           <s-button href={settings.enabled ? page : preview} target="_blank">{settings.enabled ? "Open the calendar" : "Preview the calendar"}</s-button>
+          {settings.enabled ? <s-button href={preview} target="_blank">Preview with hidden events</s-button> : null}
           <s-button variant={settings.enabled ? undefined : "primary"} disabled={busy || undefined} onClick={() => submit({ intent: "power", enabled: settings.enabled ? "0" : "1" }, { method: "post" })}>
             {settings.enabled ? "Turn the calendar off" : "Turn the calendar on"}
           </s-button>

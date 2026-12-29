@@ -1,5 +1,8 @@
+import fs from "node:fs";
+import { CALENDAR_WORDS } from "../app/calendar-i18n.js";
+import { menuWith, toMenuInput } from "../app/store-menu.js";
 import assert from "node:assert/strict";
-import { readEvent, occurrences, calendarView, localToUtc, cleanLink, timeLabel, dayIn } from "../app/calendar-core.js";
+import { AUCTION_KIND, KINDS, readEvent, occurrences, calendarView, localToUtc, cleanLink, timeLabel, dayIn } from "../app/calendar-core.js";
 import { checkUpload, readMedia } from "../app/calendar-media.js";
 import { giveawayItems } from "../app/giveaways.js";
 import { parseText, plainText } from "../app/calendar-text.js";
@@ -55,8 +58,8 @@ assert.equal(view.items.find((i) => i.title === "New Year").from, "2027-01-01T01
 // the owner's words can never run as Liquid or HTML
 const nasty = ok({ ...base, title: "{{ shop.email }}</script><img src=x onerror=alert(1)>", notes: "{% endraw %}{{ customer }}" });
 const html = calendarPage({ settings: { heading: "{{ shop.email }}<b>", intro: "{% raw %}", enabled: true }, preview: true, view: calendarView({ events: [nasty], now }) });
-assert.ok(!html.includes("{{"), "no liquid output tags");
-assert.equal(html.match(/\{%/g).length, 3, "only our own liquid tags");
+const ours = calendarPage({ settings: { heading: "x", intro: "x", enabled: true }, preview: true, view: calendarView({ events: [], now }) });
+for (const mark of ["{{", "{%"]) assert.equal(html.split(mark).length, ours.split(mark).length, "only our own liquid tags");
 assert.ok(!html.includes("onerror=alert"));
 
 // a week's shipping list: a long body of names keeps every line
@@ -90,4 +93,22 @@ assert.equal(ok({ ...base, mediaId: "javascript:1" }).mediaId, null);
 assert.equal(checkUpload({ type: "video/mp4", size: 5e6 }).resource, "VIDEO");
 assert.equal(checkUpload({ type: "image/jpeg", size: 5e6 }).resource, "IMAGE");
 for (const bad of [{ type: "text/html", size: 5 }, { type: "image/svg+xml", size: 5 }, { type: "image/png", size: 3e7 }, { type: "video/mp4", size: 0 }]) assert.ok(checkUpload(bad).error);
+
+// every language has every word, with the same blanks to fill in
+const words = Object.values(CALENDAR_WORDS);
+assert.equal(words.length, 6);
+const blanks = (t) => (t.match(/\{\w\}/g) || []).sort().join();
+for (const w of words) {
+  assert.deepEqual(Object.keys(w), Object.keys(words[0]));
+  for (const [en, t] of Object.entries(w)) { assert.equal(blanks(en), blanks(t), t); assert.ok(!/[<>"%]/.test(t), t); }
+}
+for (const k of [...KINDS, AUCTION_KIND]) assert.ok(words[0][k.label], k.label + " is translated");
+const source = calendarPage.toString() + fs.readFileSync(new URL("../app/calendar-page.js", import.meta.url), "utf8");
+for (const [, w] of source.matchAll(/\bT\("([^"]+)"/g)) assert.ok(words[0][w], w + " is translated");
+
+// the store's menu: found in submenus, and every link already there survives
+const menu = [{ id: "1", title: "Home", type: "FRONTPAGE", url: "/", items: [] }, { id: "2", title: "Shop", type: "COLLECTION", resourceId: "gid://c/1", url: "/collections/x", tags: ["a"], items: [{ id: "3", title: "Dates", type: "HTTP", url: "https://s.test/apps/hellfire-auctions/calendar", items: [] }] }];
+assert.ok(menuWith(menu, "/apps/hellfire-auctions/calendar"));
+assert.ok(!menuWith(menu.slice(0, 1), "/apps/hellfire-auctions/calendar") && !menuWith(null, "/x"));
+assert.deepEqual(toMenuInput(menu), menu);
 console.log("calendar: all good");

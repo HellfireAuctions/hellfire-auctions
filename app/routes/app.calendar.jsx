@@ -6,6 +6,7 @@ import { drawText, readText } from "../calendar-text";
 import { MEDIA_SCOPES, mediaAllowed, mediaFor } from "../calendar-media.server";
 import { checkUpload } from "../calendar-media";
 import { giveawayPage } from "../giveaways.server";
+import { addToMainMenu, findInMenus } from "../store-menu.server";
 import { KINDS, MAX_NOTES, REPEATS, dayIn, occurrences, addDays, timeLabel, validZone } from "../calendar-core";
 
 async function storeZone(admin) {
@@ -19,11 +20,13 @@ async function storeZone(admin) {
   }
 }
 
+const PATH = "/apps/hellfire-auctions/calendar";
+
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
   if (!calendarAllowed(shop)) throw new Response("Not found", { status: 404 });
-  const [{ settings, events }, zone, canUpload] = await Promise.all([getCalendar(shop), storeZone(admin), mediaAllowed(admin).catch(() => false)]);
+  const [{ settings, events }, zone, menu, canUpload] = await Promise.all([getCalendar(shop), storeZone(admin), findInMenus(admin, PATH), mediaAllowed(admin).catch(() => false)]);
   if (zone && zone !== settings.timezone) {
     await saveCalendarSettings(shop, { timezone: zone });
     settings.timezone = zone;
@@ -33,12 +36,12 @@ export const loader = async ({ request }) => {
   const rows = events.map((e) => ({ ...e, media: media.get(e.mediaId) || null, next: occurrences(e, today, addDays(today, 800))[0] || null }));
   const upcoming = rows.filter((e) => e.next).sort((a, b) => (a.next + (a.startTime || "") < b.next + (b.startTime || "") ? -1 : 1));
   const past = rows.filter((e) => !e.next).reverse();
-  const page = `https://${shop}/apps/hellfire-auctions/calendar`;
-  return { canUpload, scopes: MEDIA_SCOPES, giveaways: giveawayPage(shop), settings, upcoming, past, today, page, preview: `${page}?preview=${previewKey(shop)}` };
+  const page = `https://${shop}${PATH}`;
+  return { menu, canUpload, scopes: MEDIA_SCOPES, giveaways: giveawayPage(shop), settings, upcoming, past, today, page, preview: `${page}?preview=${previewKey(shop)}` };
 };
 
 export const action = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
   if (!calendarAllowed(shop)) throw new Response("Not found", { status: 404 });
   const form = await request.formData();
@@ -61,6 +64,10 @@ export const action = async ({ request }) => {
     const enabled = form.get("enabled") === "1";
     await saveCalendarSettings(shop, { enabled });
     return { message: enabled ? "The calendar is on. Customers can open it now." : "The calendar is off. Your events are kept." };
+  }
+  if (intent === "menu") {
+    const { settings } = await getCalendar(shop);
+    return addToMainMenu(admin, { title: settings.heading, path: PATH });
   }
   if (intent === "settings") {
     await saveCalendarSettings(shop, { heading: form.get("heading"), intro: form.get("intro"), showAuctions: form.get("showAuctions") === "1" });
@@ -245,7 +252,7 @@ export function EventForm({ event, today, busy, onCancel, canUpload, scopes }) {
     <Form method="post" style={{ display: "grid", gap: 20, maxWidth: 640 }}>
       <input type="hidden" name="intent" value="event" />
       <input type="hidden" name="id" value={event?.id || ""} />
-      <label style={field}>Event title<input style={input} name="title" maxLength={100} required defaultValue={event?.title || ""} onInput={title} placeholder="Shipping OUT Monday" /></label>
+      <label style={field}>Event title<input style={input} name="title" maxLength={100} required defaultValue={event?.title || ""} onInput={title} placeholder="Weekend sale, shipping day, live show" /></label>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "center", justifyContent: "space-between" }}>
         <strong style={{ fontSize: 16 }}>Event Duration</strong>
@@ -328,7 +335,7 @@ export function EventRow({ e, busy, onEdit, onCopy }) {
 }
 
 export default function Calendar() {
-  const { canUpload, scopes, giveaways, settings, upcoming, past, today, page, preview } = useLoaderData();
+  const { menu, canUpload, scopes, giveaways, settings, upcoming, past, today, page, preview } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const busy = useNavigation().state !== "idle";
@@ -375,9 +382,10 @@ export default function Calendar() {
       {past.length ? <s-section heading="Past events">{past.slice(0, 30).map(row)}</s-section> : null}
 
       <s-section heading={settings.enabled ? "The calendar is ON" : "The calendar is off"}>
-        <s-paragraph>{settings.enabled ? "Customers can open it at this address. Add it to your store's menu so they can find it:" : "Only you can see it, with the preview button. Turn it on when you like how it looks."}</s-paragraph>
+        <s-paragraph>{settings.enabled ? menu?.found ? `Customers can open it from your store's menu, or at this address:` : "Customers can open it at this address. Put it in your store's menu so they can find it:" : "Only you can see it, with the preview button. Turn it on when you like how it looks."}</s-paragraph>
         {settings.enabled ? <s-paragraph>{page}</s-paragraph> : null}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+          {settings.enabled && menu && !menu.found ? <s-button variant="primary" disabled={busy || undefined} onClick={() => submit({ intent: "menu" }, { method: "post" })}>Add it to my store&rsquo;s menu</s-button> : null}
           <s-button href={settings.enabled ? page : preview} target="_blank">{settings.enabled ? "Open the calendar" : "Preview the calendar"}</s-button>
           {settings.enabled ? <s-button href={preview} target="_blank">Preview with hidden events</s-button> : null}
           <s-button variant={settings.enabled ? undefined : "primary"} disabled={busy || undefined} onClick={() => submit({ intent: "power", enabled: settings.enabled ? "0" : "1" }, { method: "post" })}>

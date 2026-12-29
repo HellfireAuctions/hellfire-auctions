@@ -66,7 +66,7 @@ export function timeLabel(e) {
   return clockLabel(e.startTime) + (e.endTime ? " to " + clockLabel(e.endTime) : "");
 }
 
-// Only a web address or a page of the store itself. "hellfirefrags.com/x" is taken as https.
+// Only a web address or a page of the store itself. "mystore.com/x" is taken as https.
 export function cleanLink(value) {
   let s = String(value || "").trim();
   if (!s || s.startsWith("//")) return null;
@@ -148,7 +148,7 @@ export function calendarView({ events, auctions = [], extra = [], media = new Ma
     const span = daysBetween(e.startDay, e.endDay);
     for (const start of occurrences(e, from, to)) {
       const end = addDays(start, span);
-      const item = { id: `${e.id}-${start}`, kind: e.kind, title: e.title, start, end, time: timeLabel(e), at: e.startTime || "", notes: e.notes || "", location: e.location || "", link: e.link || "" };
+      const item = { id: `${e.id}-${start}`, kind: e.kind, title: e.title, start, end, time: timeLabel(e), at: e.startTime || "", ...(e.endTime ? { till: e.endTime } : {}), notes: e.notes || "", location: e.location || "", link: e.link || "" };
       if (e.startTime) {
         const s = localToUtc(start, e.startTime, tz);
         const f = e.endTime ? localToUtc(end, e.endTime, tz) : span ? localToUtc(addDays(end, 1), "00:00", tz) : new Date(s.getTime() + 3_600_000);
@@ -172,7 +172,7 @@ export function calendarView({ events, auctions = [], extra = [], media = new Ma
     ends.sort((a, b) => a - b);
     const a = hm(ends[0]), b = hm(ends[ends.length - 1]);
     items.push({
-      id: "auctions-" + day, kind: "AUCTION", title: ends.length === 1 ? "1 auction ends" : `${ends.length} auctions end`, start: day, end: day, at: a,
+      id: "auctions-" + day, kind: "AUCTION", title: ends.length === 1 ? "1 auction ends" : `${ends.length} auctions end`, start: day, end: day, at: a, count: ends.length, ...(a === b ? {} : { till: b }),
       time: clockLabel(a) + (a === b ? "" : " to " + clockLabel(b)), notes: "", link: "/collections/live-auctions",
       from: new Date(ends[0]).toISOString(), to: new Date(Math.max(ends[ends.length - 1], ends[0] + 900_000)).toISOString(),
     });
@@ -180,5 +180,5 @@ export function calendarView({ events, auctions = [], extra = [], media = new Ma
   items.push(...extra.filter((e) => e.start <= to && e.end >= from));
   items.sort((a, b) => (a.start + a.at + a.title < b.start + b.at + b.title ? -1 : 1));
   const zone = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "shortGeneric" }).formatToParts(now).find((p) => p.type === "timeZoneName")?.value || "";
-  return { today, from, to, zone, kinds: Object.fromEntries([...KINDS, AUCTION_KIND].map((k) => [k.key, { label: k.label, color: k.color }])), items: items.slice(0, 2000) };
+  return { today, from, to, zone, tz, kinds: Object.fromEntries([...KINDS, AUCTION_KIND].map((k) => [k.key, { label: k.label, color: k.color }])), items: items.slice(0, 2000) };
 }

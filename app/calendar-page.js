@@ -2,6 +2,8 @@
 // color here is mixed from the theme's own text color, so it fits a light or a dark store. The owner's words are never put
 // in the page as code: the data travels encoded and is written as plain text.
 import { drawText, parseText, plainText } from "./calendar-text.js";
+import { CALENDAR_WORDS } from "./calendar-i18n.js";
+import { LIQUID_LANG, makeT } from "./liquid-i18n.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"'{}%]/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -69,15 +71,27 @@ function client() {
   root.dataset.ready = "1";
   const D = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(root.dataset.cal), (c) => c.charCodeAt(0))));
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const lang = document.documentElement.lang || undefined;
+  // The shopper's language, with the store's own country for the date and clock style ("en" + GB = 16:30).
+  const W = root.dataset.words ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(root.dataset.words), (c) => c.charCodeAt(0)))) : {};
+  const T = (text, vars = {}) => Object.keys(vars).reduce((out, k) => out.split("{" + k + "}").join(vars[k]), W[text] || text);
+  let lang = root.dataset.lang || document.documentElement.lang || "en";
+  if (!lang.includes("-") && /^[A-Z]{2}$/.test(root.dataset.country || "")) lang += "-" + root.dataset.country;
+  let firstDay = 0;
+  try { const l = new Intl.Locale(lang); firstDay = ((l.getWeekInfo ? l.getWeekInfo() : l.weekInfo)?.firstDay || 7) % 7; } catch { lang = "en"; }
+  const american = /^en(-US)?$/i.test(lang);
+  const clock = (t) => new Date("2000-01-01T" + t + ":00Z").toLocaleTimeString(lang, { timeZone: "UTC", hour: "numeric", minute: "2-digit" });
+  const start = (e) => (american ? e.time.split(" to ")[0] : clock(e.at));
+  const hours = (e) => (!e.at ? T("All day") : american ? e.time : e.till ? T("{a} to {b}", { a: clock(e.at), b: clock(e.till) }) : clock(e.at));
   const at = (day) => new Date(day + "T12:00:00Z");
   const fmt = (day, o) => at(day).toLocaleDateString(lang, { timeZone: "UTC", ...o });
   const plus = (day, n) => new Date(at(day).getTime() + n * 864e5).toISOString().slice(0, 10);
   const kind = (e) => D.kinds[e.kind] || D.kinds.EVENT;
+  const tagName = (e) => T(kind(e).label);
+  for (const e of D.items) if (e.kind === "AUCTION") e.title = e.count === 1 ? T("1 auction ends") : T("{n} auctions end", { n: e.count });
   const when = (e) => {
     const o = { weekday: "long", month: "long", day: "numeric" };
-    const days = e.start === e.end ? fmt(e.start, o) : fmt(e.start, { month: "long", day: "numeric" }) + " to " + fmt(e.end, { month: "long", day: "numeric" });
-    return days + (e.from ? ", " + e.time + " " + D.zone : "");
+    const days = e.start === e.end ? fmt(e.start, o) : T("{a} to {b}", { a: fmt(e.start, { month: "long", day: "numeric" }), b: fmt(e.end, { month: "long", day: "numeric" }) });
+    return days + (e.from ? ", " + hours(e) + " " + D.zone : "");
   };
   let month = D.today.slice(0, 7);
   const lo = D.from.slice(0, 7), hi = D.to.slice(0, 7);
@@ -116,13 +130,13 @@ function client() {
       const act = el("div", "hfc-act"); act.append(closer()); box.append(act);
     }
     const x = el("button", "hfc-x", "✕"); // always in the corner, however long the list or tall the picture
-    x.type = "button"; x.setAttribute("aria-label", "Close"); x.onclick = () => pop.close();
+    x.type = "button"; x.setAttribute("aria-label", T("Close")); x.onclick = () => pop.close();
     pop.style.setProperty("--ground", ground());
     pop.replaceChildren(x, box);
     if (!pop.open) pop.showModal();
     box.tabIndex = -1; box.style.outline = "none"; box.focus({ preventScroll: true }); pop.scrollTop = 0; // a long list opens at its top
   }
-  const closer = () => { const b = el("button", "", "Close"); b.type = "button"; b.onclick = () => pop.close(); return b; };
+  const closer = () => { const b = el("button", "", T("Close")); b.type = "button"; b.onclick = () => pop.close(); return b; };
   // A shipping list holds other people's names, so it stays on this page and is not copied into calendars.
   const words = (e) => (e.kind === "SHIPPING" ? "" : plainText(e.notes).slice(0, 1500));
   const openGame = (e) => Boolean(e.closes) && Date.parse(e.closes) > Date.now();
@@ -132,31 +146,31 @@ function client() {
   function film(e, cls, big) {
     const v = el("video", cls);
     v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = !calm; v.controls = big; v.preload = "metadata"; v.poster = e.media || ""; v.src = e.video;
-    v.setAttribute("aria-label", "Video: " + e.title);
+    v.setAttribute("aria-label", e.title);
     v.onerror = () => v.replaceWith(...(e.media ? [image(e.media, cls, e.title)] : []));
     return v;
   }
-  const picture = (e, cls) => { const i = el("img", cls); i.src = e.photo; i.alt = "Prize: " + e.prize; i.onerror = () => i.remove(); return i; };
+  const picture = (e, cls) => { const i = el("img", cls); i.src = e.photo; i.alt = T("Win: {x}", { x: e.prize }); i.onerror = () => i.remove(); return i; };
   const stamp = (iso) => iso.replace(/[-:]|\.\d+/g, "");
   function detail(box, e) {
-    const tag = el("span", "hfc-tag", kind(e).label); tag.style.background = kind(e).color;
+    const tag = el("span", "hfc-tag", tagName(e)); tag.style.background = kind(e).color;
     box.append(tag, el("h3", "", e.title), el("p", "", when(e)));
     if (e.photo) box.append(picture(e, "hfc-photo"));
     if (e.video) box.append(film(e, "hfc-video", true)); else if (e.media) box.append(image(e.media, "hfc-video", e.title));
-    if (e.location) box.append(el("p", "", "Where: " + e.location));
+    if (e.location) box.append(el("p", "", T("Where: {x}", { x: e.location })));
     if (e.notes) { const body = el("div", "hfc-body"); drawText(body, e.notes); box.append(body); }
     const act = el("div", "hfc-act");
     if (e.link) {
-      const go = el("a", "hfc-go", e.kind === "AUCTION" ? "See the auctions" : openGame(e) ? "Enter free" : e.prize ? "Watch it live" : "More info");
+      const go = el("a", "hfc-go", T(e.kind === "AUCTION" ? "See the auctions" : openGame(e) ? "Enter free" : e.prize ? "Watch it live" : "More info"));
       go.href = e.link; go.style.background = kind(e).color; act.append(go);
     }
     if (!over(e) && e.kind !== "SHIPPING") {
       const s = e.from ? stamp(e.from) : e.start.replace(/-/g, ""), f = e.from ? stamp(e.to) : plus(e.end, 1).replace(/-/g, "");
       const page = e.link ? new URL(e.link, location.href).href : location.origin + location.pathname;
-      const g = el("a", "", "Add to Google Calendar");
+      const g = el("a", "", T("Add to Google Calendar"));
       g.href = "https://calendar.google.com/calendar/render?" + new URLSearchParams({ action: "TEMPLATE", text: e.title, dates: s + "/" + f, details: (words(e) ? words(e) + "\n\n" : "") + page, location: e.location });
       g.target = "_blank"; g.rel = "noopener";
-      const i = el("button", "", "Apple or Outlook"); i.type = "button";
+      const i = el("button", "", T("Apple or Outlook")); i.type = "button";
       i.onclick = () => {
         const t = (v) => v.replace(/([\\;,])/g, "\\$1").replace(/\r?\n/g, "\\n");
         const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Store calendar//EN", "BEGIN:VEVENT", "UID:" + e.id + "@" + location.hostname, "DTSTAMP:" + stamp(new Date().toISOString()),
@@ -171,8 +185,8 @@ function client() {
   function row(e) {
     const b = el("button", "hfc-row"); b.type = "button";
     const d = el("span", "hfc-date", fmt(e.start, { weekday: "short" })); d.append(el("b", "", String(+e.start.slice(8))));
-    const w = el("span"), tag = el("span", "hfc-tag", kind(e).label); tag.style.background = kind(e).color;
-    w.append(tag, el("strong", "", e.title), el("span", "", e.start === e.end ? e.time : when(e)));
+    const w = el("span"), tag = el("span", "hfc-tag", tagName(e)); tag.style.background = kind(e).color;
+    w.append(tag, el("strong", "", e.title), el("span", "", e.start === e.end ? hours(e) : when(e)));
     b.append(d, w); if (e.thumb) { b.classList.add("pic"); b.append(image(e.thumb, "hfc-pic", "")); } b.onclick = () => show([e]);
     return b;
   }
@@ -183,36 +197,37 @@ function client() {
     const a = el("a", "hfc-win"), w = el("span");
     a.href = win.link; a.target = "_blank"; a.rel = "noopener";
     if (win.photo) a.append(picture(win, ""));
-    w.append("Free giveaway", el("strong", "", win.prize ? "Win: " + win.prize : win.title), win.title.replace(/ giveaway$/, "") + ". Entries close " + win.closesText + " " + D.zone + ".");
-    a.append(w, el("em", "", "Enter free")); top.append(a);
+    const closes = american ? win.closesText : new Date(win.closes).toLocaleString(lang, { timeZone: D.tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
+    w.append(T("Free giveaway"), el("strong", "", win.prize ? T("Win: {x}", { x: win.prize }) : win.title), win.title.replace(/ giveaway$/, "") + ". " + T("Entries close {x}.", { x: closes + " " + D.zone }));
+    a.append(w, el("em", "", T("Enter free"))); top.append(a);
   }
   // The soonest announcement with a picture or video gets a banner too.
   const hot = D.items.find((e) => (e.media || e.video) && !over(e) && (at(e.start) - at(D.today)) / 864e5 <= 21);
   if (hot) {
     const b = el("button", "hfc-win hfc-hot"), w = el("span"); b.type = "button"; b.style.setProperty("--hot", kind(hot).color);
     if (hot.video) b.append(film(hot, "", false)); else if (hot.thumb) b.append(image(hot.thumb, "", ""));
-    w.append(kind(hot).label, el("strong", "", hot.title), hot.start === D.today ? "Today" + (hot.from ? ", " + hot.time + " " + D.zone : "") : when(hot));
-    b.append(w, el("em", "", "See details")); b.onclick = () => show([hot]); top.append(b);
+    w.append(tagName(hot), el("strong", "", hot.title), hot.start === D.today ? T("Today") + (hot.from ? ", " + hours(hot) + " " + D.zone : "") : when(hot));
+    b.append(w, el("em", "", T("See details"))); b.onclick = () => show([hot]); top.append(b);
   }
   const next = D.items.find((e) => e !== win && e !== hot && !over(e) && (e.from ? Date.parse(e.to) > Date.now() : true));
   if (next) {
     const b = el("button", "hfc-next"); b.type = "button";
     const n = Math.round((at(next.start) - at(D.today)) / 864e5);
-    b.append(el("span", "", n < 0 ? "Happening now:" : n === 0 ? "Today:" : n === 1 ? "Tomorrow:" : "Next up, in " + n + " days:"), el("b", "", next.title));
+    b.append(el("span", "", (n < 0 ? T("Happening now") : n === 0 ? T("Today") : n === 1 ? T("Tomorrow") : T("Next up, in {n} days", { n })) + ":"), el("b", "", next.title));
     b.onclick = () => show([next]); top.append(b);
   }
   const h = el("h2"); h.setAttribute("aria-live", "polite");
   const btn = (label, name, fn) => { const b = el("button", "", label); b.type = "button"; b.setAttribute("aria-label", name); b.onclick = fn; return b; };
-  const prev = btn("‹", "Previous month", () => { month = shift(-1); draw(); }), fwd = btn("›", "Next month", () => { month = shift(1); draw(); });
-  bar.append(h, btn("Today", "Go to this month", () => { month = D.today.slice(0, 7); draw(); }), prev, fwd);
+  const prev = btn("‹", T("Previous month"), () => { month = shift(-1); draw(); }), fwd = btn("›", T("Next month"), () => { month = shift(1); draw(); });
+  bar.append(h, btn(T("Today"), T("Go to this month"), () => { month = D.today.slice(0, 7); draw(); }), prev, fwd);
   function draw() {
-    const first = month + "-01", start = plus(first, -at(first).getUTCDay());
+    const first = month + "-01", top0 = plus(first, -((at(first).getUTCDay() - firstDay + 7) % 7));
     h.textContent = fmt(first, { month: "long", year: "numeric" });
     prev.disabled = month <= lo; fwd.disabled = month >= hi;
     grid.replaceChildren(); list.replaceChildren();
-    for (let i = 0; i < 7; i++) grid.append(el("div", "hfc-dow", fmt(plus(start, i), { weekday: "short" })));
+    for (let i = 0; i < 7; i++) grid.append(el("div", "hfc-dow", fmt(plus(top0, i), { weekday: "short" })));
     for (let i = 0; i < 42; i++) {
-      const day = plus(start, i);
+      const day = plus(top0, i);
       if (i % 7 === 0 && i > 0 && day.slice(0, 7) !== month) break;
       const cell = el("div", "hfc-day" + (day.slice(0, 7) === month ? "" : " out") + (day === D.today ? " now" : ""));
       cell.append(el("span", "hfc-n", String(+day.slice(8))));
@@ -221,11 +236,11 @@ function client() {
       const room = on.length > 3 ? 2 : 3;
       on.slice(0, room).forEach((e) => {
         if (e.thumb && e.start === day) { const t = image(e.thumb, "hfc-thumb", ""); t.onclick = (ev) => { ev.stopPropagation(); show([e]); }; cell.append(t); }
-        const c = el("button", "hfc-chip" + (over(e) ? " past" : ""), (e.from && e.start === day && e.kind !== "SHIPPING" ? e.time.split(" to ")[0] + " " : "") + e.title);
+        const c = el("button", "hfc-chip" + (over(e) ? " past" : ""), (e.from && e.start === day && e.kind !== "SHIPPING" ? start(e) + " " : "") + e.title);
         c.type = "button"; c.style.background = kind(e).color; c.title = e.title; c.onclick = () => show([e]); cell.append(c);
       });
       on.slice(0, 4).forEach((e) => { const d = el("i"); d.style.background = kind(e).color; dots.append(d); });
-      if (on.length > room) { const m = el("button", "hfc-more", "+" + (on.length - room) + " more"); m.type = "button"; m.onclick = () => show(on, fmt(day, { weekday: "long", month: "long", day: "numeric" })); cell.append(m); }
+      if (on.length > room) { const m = el("button", "hfc-more", T("+{n} more", { n: on.length - room })); m.type = "button"; m.onclick = () => show(on, fmt(day, { weekday: "long", month: "long", day: "numeric" })); cell.append(m); }
       cell.append(dots);
       // On a phone the day itself is the button.
       if (on.length) cell.onclick = (ev) => { if (!ev.target.closest("button")) show(on, fmt(day, { weekday: "long", month: "long", day: "numeric" })); };
@@ -234,22 +249,27 @@ function client() {
     const end = plus(shift(1) + "-01", -1);
     const mine = D.items.filter((e) => e.start <= end && e.end >= first && (month !== D.today.slice(0, 7) || !over(e)));
     for (const e of mine) { const li = el("li"); li.append(row(e)); list.append(li); }
-    if (!mine.length) list.append(el("li", "hfc-none", "Nothing on the calendar for the rest of " + fmt(first, { month: "long" }) + " yet."));
+    if (!mine.length) list.append(el("li", "hfc-none", T("Nothing on the calendar for the rest of {x} yet.", { x: fmt(first, { month: "long" }) })));
   }
-  root.replaceChildren(top, bar, grid, list, el("p", "hfc-zone", "Times are " + D.zone + "."));
+  root.replaceChildren(top, bar, grid, list, el("p", "hfc-zone", T("Times are {x}.", { x: D.zone })));
   draw();
 }
 
+// Only the shopper's own language travels with the page. The store itself knows which one that is.
+const T = makeT(CALENDAR_WORDS);
+const WORDS = Object.entries(CALENDAR_WORDS).map(([lang, words], i) => `{% ${i ? "elsif" : "if"} hf_lang == '${lang}' %}${Buffer.from(JSON.stringify(words)).toString("base64")}`).join("") + "{% endif %}";
+export const calendarOff = () => `{% layout 'theme' %}${LIQUID_LANG}<div class="page-width" style="padding:40px 20px"><p>${T("The calendar isn't available right now.")}</p></div>`;
+
 export function calendarPage({ settings, view, preview = false }) {
   const data = Buffer.from(JSON.stringify(view)).toString("base64");
-  return `{% layout 'theme' %}
+  return `{% layout 'theme' %}${LIQUID_LANG}
 <style>${CSS}</style>
 <div class="hfc page-width">
   ${preview ? `<p style="border:2px dashed;padding:10px 14px;border-radius:10px">Private preview: this is your view, with hidden events included. Customers don't see those${settings.enabled ? "" : ", or this page until you turn the calendar on"}.</p>` : ""}
-  <h1>${esc(settings.heading)}</h1>
+  <h1>${settings.heading === "Calendar" ? T("Calendar") : esc(settings.heading)}</h1>
   ${settings.intro ? `<p class="hfc-intro">${esc(settings.intro)}</p>` : ""}
-  <div id="hf-calendar" data-cal="${data}"><p>Loading the calendar&hellip;</p></div>
-  <noscript>Please turn on JavaScript to see the calendar.</noscript>
+  <div id="hf-calendar" data-lang="{{ request.locale.iso_code | escape }}" data-country="{{ shop.address.country_code | escape }}" data-words="${WORDS}" data-cal="${data}"><p>${T("Loading the calendar")}&hellip;</p></div>
+  <noscript>${T("Please turn on JavaScript to see the calendar.")}</noscript>
 </div>
 {% raw %}<script>${[parseText, plainText, drawText].map(String).join("\n")}
 (${client.toString()})();</script>{% endraw %}`;

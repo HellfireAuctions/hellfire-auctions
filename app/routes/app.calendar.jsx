@@ -3,6 +3,7 @@ import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "re
 import { authenticate } from "../shopify.server";
 import { calendarAllowed, deleteCalendarEvent, getCalendar, previewKey, saveCalendarEvent, saveCalendarSettings, showCalendarEvent } from "../calendar.server";
 import { drawText, readText } from "../calendar-text";
+import { giveawayPage } from "../giveaways.server";
 import { KINDS, MAX_NOTES, REPEATS, dayIn, occurrences, addDays, timeLabel, validZone } from "../calendar-core";
 
 async function storeZone(admin) {
@@ -30,7 +31,7 @@ export const loader = async ({ request }) => {
   const upcoming = rows.filter((e) => e.next).sort((a, b) => (a.next + (a.startTime || "") < b.next + (b.startTime || "") ? -1 : 1));
   const past = rows.filter((e) => !e.next).reverse();
   const page = `https://${shop}/apps/hellfire-auctions/calendar`;
-  return { settings, upcoming, past, today, page, preview: `${page}?preview=${previewKey(shop)}` };
+  return { giveaways: giveawayPage(shop), settings, upcoming, past, today, page, preview: `${page}?preview=${previewKey(shop)}` };
 };
 
 export const action = async ({ request }) => {
@@ -207,14 +208,14 @@ export function EventRow({ e, busy, onEdit, onCopy }) {
       <s-button onClick={() => onEdit(e)}>Edit</s-button>
       <s-button onClick={() => onCopy(e)}>Copy</s-button>
       {sure
-        ? <s-button tone="critical" disabled={busy || undefined} onClick={() => submit({ intent: "delete", id: e.id }, { method: "post" })}>Yes, delete it</s-button>
+        ? <><s-button tone="critical" disabled={busy || undefined} onClick={() => submit({ intent: "delete", id: e.id }, { method: "post" })}>Yes, delete it</s-button><s-button onClick={() => setSure(false)}>Keep it</s-button></>
         : <s-button onClick={() => setSure(true)}>Delete</s-button>}
     </div>
   );
 }
 
 export default function Calendar() {
-  const { settings, upcoming, past, today, page, preview } = useLoaderData();
+  const { giveaways, settings, upcoming, past, today, page, preview } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const busy = useNavigation().state !== "idle";
@@ -254,6 +255,7 @@ export default function Calendar() {
       {banners}
       <s-section heading="Events">
         <div style={{ margin: "4px 0 14px" }}><s-button variant="primary" onClick={() => open(null)}>Create event</s-button></div>
+        {giveaways ? <s-paragraph>Giveaways you set up on your <s-link href={giveaways} target="_blank">games page</s-link> go on the calendar by themselves. No need to add them here.</s-paragraph> : null}
         {upcoming.length ? upcoming.map(row) : <s-paragraph>Nothing coming up yet.</s-paragraph>}
       </s-section>
 

@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import prisma from "./db.server.js";
 import { cached } from "./live-cache.server.js";
+import { giveawaysFor } from "./giveaways.server.js";
 import { MAX_EVENTS, calendarView, readEvent, validZone } from "./calendar-core.js";
 
 // While it is in beta only these stores see it. CALENDAR_SHOPS (comma-separated, or "all") replaces the list.
@@ -67,5 +68,6 @@ export async function calendarPageData(shop, now = new Date()) {
         where: { shop, isTest: false, endsAt: { gt: new Date() }, status: { notIn: ["CANCELLED", "DRAFT"] } }, select: { endsAt: true }, take: 2000,
       }))
     : [];
-  return { settings, view: calendarView({ events, auctions, tz: settings.timezone, now }) };
+  const extra = await giveawaysFor(shop, settings.timezone, now.getTime());
+  return { settings, view: calendarView({ events, auctions, extra, tz: settings.timezone, now }) };
 }

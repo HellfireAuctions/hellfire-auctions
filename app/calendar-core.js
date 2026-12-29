@@ -132,7 +132,7 @@ export function occurrences(e, from, to) {
 }
 
 // What the store page draws: every event day by day, plus one line per day on which auctions end.
-export function calendarView({ events, auctions = [], tz = DEFAULT_TZ, now = new Date(), monthsBack = 1, monthsAhead = 12 }) {
+export function calendarView({ events, auctions = [], extra = [], tz = DEFAULT_TZ, now = new Date(), monthsBack = 1, monthsAhead = 12 }) {
   const today = dayIn(now, tz);
   const [y, m] = today.split("-").map(Number);
   const from = new Date(Date.UTC(y, m - 1 - monthsBack, 1)).toISOString().slice(0, 10);
@@ -170,6 +170,7 @@ export function calendarView({ events, auctions = [], tz = DEFAULT_TZ, now = new
       from: new Date(ends[0]).toISOString(), to: new Date(Math.max(ends[ends.length - 1], ends[0] + 900_000)).toISOString(),
     });
   }
+  items.push(...extra.filter((e) => e.start <= to && e.end >= from));
   items.sort((a, b) => (a.start + a.at + a.title < b.start + b.at + b.title ? -1 : 1));
   const zone = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "shortGeneric" }).formatToParts(now).find((p) => p.type === "timeZoneName")?.value || "";
   return { today, from, to, zone, kinds: Object.fromEntries([...KINDS, AUCTION_KIND].map((k) => [k.key, { label: k.label, color: k.color }])), items: items.slice(0, 2000) };

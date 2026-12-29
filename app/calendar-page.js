@@ -12,6 +12,12 @@ const CSS = `
 .hfc h1{margin:0 0 8px}.hfc-intro{margin:0 0 20px;max-width:65ch;white-space:pre-line}
 .hfc-next{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;width:100%;text-align:left;font:inherit;color:inherit;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:0 0 20px;cursor:pointer}
 .hfc-next b{font-size:1.15em}
+.hfc-win{display:flex;flex-wrap:wrap;gap:14px 18px;align-items:center;border:2px solid #15803d;border-radius:14px;padding:14px 18px;margin:0 0 14px;background:color-mix(in srgb,#15803d 16%,transparent);color:inherit;text-decoration:none}
+.hfc-win img{width:84px;height:84px;object-fit:cover;border-radius:10px;flex:none}
+.hfc-win>span{flex:1 1 220px;min-width:0;line-height:1.4;overflow-wrap:anywhere}.hfc-win strong{display:block;font-size:1.3em;line-height:1.25}
+.hfc-win em{font-style:normal;font-weight:700;background:#15803d;color:#fff;border-radius:10px;padding:0 20px;min-height:46px;display:inline-flex;align-items:center;justify-content:center;flex:0 1 auto}
+@media(max-width:749px){.hfc-win>span{flex-basis:160px}.hfc-win em{flex:1 1 100%}}
+.hfc-photo{display:block;width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin:0 0 14px}
 .hfc-bar{display:flex;align-items:center;gap:8px;margin:0 0 12px}
 .hfc-bar h2{margin:0;flex:1;font-size:1.6em;line-height:1.2}
 .hfc-bar button,.hfc-pop button,.hfc-pop a{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:10px;min-height:44px;min-width:44px;padding:0 14px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
@@ -105,15 +111,18 @@ function client() {
   const closer = () => { const b = el("button", "", "Close"); b.type = "button"; b.onclick = () => pop.close(); return b; };
   // A shipping list holds other people's names, so it stays on this page and is not copied into calendars.
   const words = (e) => (e.kind === "SHIPPING" ? "" : plainText(e.notes).slice(0, 1500));
+  const openGame = (e) => Boolean(e.closes) && Date.parse(e.closes) > Date.now();
+  const picture = (e, cls) => { const i = el("img", cls); i.src = e.photo; i.alt = "Prize: " + e.prize; i.onerror = () => i.remove(); return i; };
   const stamp = (iso) => iso.replace(/[-:]|\.\d+/g, "");
   function detail(box, e) {
     const tag = el("span", "hfc-tag", kind(e).label); tag.style.background = kind(e).color;
     box.append(tag, el("h3", "", e.title), el("p", "", when(e)));
+    if (e.photo) box.append(picture(e, "hfc-photo"));
     if (e.location) box.append(el("p", "", "Where: " + e.location));
     if (e.notes) { const body = el("div", "hfc-body"); drawText(body, e.notes); box.append(body); }
     const act = el("div", "hfc-act");
     if (e.link) {
-      const go = el("a", "hfc-go", e.kind === "AUCTION" ? "See the auctions" : "Take me there");
+      const go = el("a", "hfc-go", e.kind === "AUCTION" ? "See the auctions" : openGame(e) ? "Enter free" : e.prize ? "Watch it live" : "Take me there");
       go.href = e.link; go.style.background = kind(e).color; act.append(go);
     }
     if (!over(e) && e.kind !== "SHIPPING") {
@@ -144,7 +153,15 @@ function client() {
   }
 
   const top = el("div"), bar = el("div", "hfc-bar"), grid = el("div", "hfc-grid"), list = el("ul", "hfc-list");
-  const next = D.items.find((e) => !over(e) && (e.from ? Date.parse(e.to) > Date.now() : true));
+  const win = D.items.find(openGame);
+  if (win) {
+    const a = el("a", "hfc-win"), w = el("span");
+    a.href = win.link; a.target = "_blank"; a.rel = "noopener";
+    if (win.photo) a.append(picture(win, ""));
+    w.append("Free giveaway", el("strong", "", win.prize ? "Win: " + win.prize : win.title), win.title.replace(/ giveaway$/, "") + ". Entries close " + win.closesText + " " + D.zone + ".");
+    a.append(w, el("em", "", "Enter free")); top.append(a);
+  }
+  const next = D.items.find((e) => e !== win && !over(e) && (e.from ? Date.parse(e.to) > Date.now() : true));
   if (next) {
     const b = el("button", "hfc-next"); b.type = "button";
     const n = Math.round((at(next.start) - at(D.today)) / 864e5);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readEvent, occurrences, calendarView, localToUtc, cleanLink, timeLabel, dayIn } from "../app/calendar-core.js";
+import { giveawayItems } from "../app/giveaways.js";
 import { parseText, plainText } from "../app/calendar-text.js";
 import { calendarPage } from "../app/calendar-page.js";
 
@@ -55,7 +56,7 @@ const nasty = ok({ ...base, title: "{{ shop.email }}</script><img src=x onerror=
 const html = calendarPage({ settings: { heading: "{{ shop.email }}<b>", intro: "{% raw %}", enabled: true }, view: calendarView({ events: [nasty], now }) });
 assert.ok(!html.includes("{{"), "no liquid output tags");
 assert.equal(html.match(/\{%/g).length, 3, "only our own liquid tags");
-assert.ok(!html.includes("onerror"));
+assert.ok(!html.includes("onerror=alert"));
 
 // a week's shipping list: a long body of names keeps every line
 const list = ok({ title: "Shipping OUT Monday 1/11/27", kind: "SHIPPING", startDay: "2027-01-11", startTime: "08:30", endTime: "16:30", notes: "<c><b>WEATHER PERMITTING</b>\r\n\r\n" + Array.from({ length: 300 }, (_, i) => "Name" + i).join("\r\n\r\n") });
@@ -64,4 +65,14 @@ assert.deepEqual(parseText(list.notes)[0], { center: true, runs: [{ text: "WEATH
 assert.equal(plainText("<b>a</b> <i>b</i>"), "a b");
 assert.match(readEvent({ ...base, notes: "x".repeat(20001) }).error, /too long/);
 assert.equal(calendarView({ events: [{ ...list, hidden: true }], now }).items.length, 0, "a hidden event never reaches shoppers");
+
+// giveaways from the games page
+const feed = { game: { id: "abc", type: "zombie", closeAt: 1798768680000, startAt: 1798769100000, prizes: ["Torch <b>x"], photos: ["5b3a9ee53cdaf408"], over: false }, past: [{ at: 1798164305194, type: "rumble", prize: "Free Frag", winner: "Mark N." }], names: ["Secret Person"], run: null };
+const games = giveawayItems(feed, "https://x.test/games", "America/New_York", now.getTime());
+assert.deepEqual([games[0].start, games[0].title, games[0].time, games[0].closesText], ["2026-12-31", "Zombie Apocalypse giveaway", "9:05 PM", "Thursday, December 31 at 8:58 PM"]);
+assert.ok(!JSON.stringify(games).includes("Secret") && !JSON.stringify(games).includes("<b>x"));
+assert.equal(games[1].start, "2026-12-24"); // 9:05 PM Eastern is still that evening
+assert.equal(giveawayItems(feed, "b", "America/New_York", 1798768680001)[0].closes, undefined, "no Enter button once entries close");
+for (const bad of [null, {}, { game: null }, { game: { startAt: "x" }, past: "no" }, { past: [null, {}] }]) assert.deepEqual(giveawayItems(bad, "b", "America/New_York"), []);
+assert.equal(calendarView({ events: [], extra: games, now }).items.length, 2);
 console.log("calendar: all good");

@@ -166,8 +166,10 @@ export function drawPlayer(canvas, first = {}) {
     const { ducks } = field(), n = ducks.length, bank = Math.round(clamp(H * 0.13, 40, 74)), top = bank, water = H - bank * 1.75, run = o.timing?.run || 30000;
     const t = o.order ? now - o.startsAt : -1, racing = t >= 0, L = W * (1.7 + run / 11000);
     const px = clamp((water * 0.5) / Math.max(1, Math.sqrt(n) * 0.62), 26, Math.min(104, water * 0.42));
-    const dock = Math.max(px * 1.5, W * 0.1), loose = Math.min(W * 0.34, n * 9); // waiting ducks float about, then come to the line as the race starts
-    const gather = racing ? Math.max(0, 1 - t / 1800) : 1;
+    const all = water / n >= 33, off = racing ? clamp(t / 1400, 0, 1) : 0; // off: how far the names have slid from behind the ducks to under them
+    // A big crowd waits in neat rows behind the line and closes up to it as the race starts, so nobody has a head start.
+    const rows = Math.ceil(n / Math.max(1, Math.floor(water / (px * 0.3)))), closing = racing ? Math.pow(Math.max(0, 1 - t / 1500), 2) : 1;
+    const dock = Math.max(px * 1.5, rows * px * 0.62 + px * 0.5, all || rows === 1 ? Math.min(W * 0.42, 128 + px * 0.6) : W * 0.16);
     let lead = 0;
     for (const d of ducks) { d.p = racing ? along(d, t, run) : 0; if (d.p > lead) lead = d.p; }
     const cam = clamp(dock + lead * L - W * 0.7, 0, dock + L - W * 0.72), tm = calm ? 0 : now / 1000;
@@ -179,13 +181,14 @@ export function drawPlayer(canvas, first = {}) {
       ctx.strokeStyle = `rgba(255,255,255,${row % 2 ? 0.2 : 0.32})`; ctx.lineWidth = 3;
       for (let x = -off - gap; x < W + gap; x += gap) { ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 13, y - 7, x + 26, y); ctx.quadraticCurveTo(x + 39, y + 7, x + 52, y); ctx.stroke(); }
     }
-    finishLine(dock + px * 0.5 + L - cam, top, water, px);
     banks(cam, bank, top + water, tm);
+    startLine(dock + px * 0.5 - cam, top, water, px);
+    finishLine(dock + px * 0.5 + L - cam, top, water, px);
     // ducks, the far ones first
-    const place = (d) => (racing && t >= run + d.late * 1000 ? 1e6 - d.late : d.p), back = [...ducks].sort((a, b) => place(b) - place(a)), leaders = new Set(back.slice(0, water / n >= 33 ? n : 3).map((d) => d.id));
+    const place = (d) => (racing && t >= run + d.late * 1000 ? 1e6 - d.late : d.p), back = [...ducks].sort((a, b) => place(b) - place(a)), leaders = new Set(back.slice(0, all || (off < 0.3 && water / n >= 20) ? n : racing ? 3 : 0).map((d) => d.id));
     const names = [];
-    for (const d of ducks) {
-      const bobbing = calm ? 0 : Math.sin(tm * 4.2 + d.bob), x = dock + d.p * L - cam + d.drift * loose * gather * gather + (racing ? 0 : Math.sin(tm * 0.7 + d.bob) * 5), y = top + px * 0.38 + d.y * (water - px * 0.86);
+    for (const [at, d] of ducks.entries()) {
+      const bobbing = calm ? 0 : Math.sin(tm * 4.2 + d.bob), x = dock + d.p * L - cam - (at % rows) * px * 0.62 * closing, y = top + px * 0.38 + d.y * (water - px * 0.86);
       if (x < -px * 1.4 || x > W + px * 1.4) continue;
       const art = duckArt(d.coat, px), s = px / 100;
       ctx.fillStyle = "rgba(8,58,96,.28)"; ctx.beginPath(); ctx.ellipse(x - px * 0.04, y + px * 0.4, px * 0.52, px * 0.13, 0, 0, TAU); ctx.fill();
@@ -195,7 +198,7 @@ export function drawPlayer(canvas, first = {}) {
       if (d.id === o.me || leaders.has(d.id)) names.push([d, x, y]);
     }
     names.sort((a, b) => (a[0].id === o.me) - (b[0].id === o.me));
-    for (const [d, x, y] of names) tag(x, y + px * 0.62, d.id === o.me ? `${o.names[d.id]} (${word("you", "you")})` : o.names[d.id], d.id === o.me, clamp(px * 0.17, 12, 17));
+    for (const [d, x, y] of names) tag(x, y, px, off, d.id === o.me ? `${o.names[d.id]} (${word("you", "you")})` : o.names[d.id], d.id === o.me, clamp(px * 0.17, 12, 17));
     board(back, racing && t < run + 400);
     if (!o.order) pill(W / 2, H - bank * 0.4, o.names.length ? word("inIt", "{n} in the draw").replace("{n}", o.names.length.toLocaleString()) : word("first", "Be the first to enter"), "#fff", 16, W - 20);
     if (racing) {
@@ -207,9 +210,10 @@ export function drawPlayer(canvas, first = {}) {
       }
     }
   }
-  function tag(x, y, text, mine, px) {
+  function tag(x, y, duck, off, text, mine, px) { // at the line the names stand behind the ducks, so no face is covered
     ctx.font = font(px, 700); ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    const t = fit(ctx, text, 170), w = ctx.measureText(t).width + px * 1.1, h = px * 1.6; x = clamp(x, w / 2 + 3, W - w / 2 - 3);
+    const t = fit(ctx, text, 170), w = ctx.measureText(t).width + px * 1.1, h = px * 1.6, e = off * off * (3 - 2 * off);
+    x = clamp(x - (1 - e) * (duck * 0.56 + w / 2), w / 2 + 3, W - w / 2 - 3); y += duck * (0.16 + 0.46 * e);
     box(x - w / 2, y - h / 2, w, h, h / 2); ctx.fillStyle = mine ? "#ffd23c" : "rgba(255,255,255,.94)"; ctx.fill(); if (mine) { ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke(); }
     ctx.fillStyle = INK; ctx.fillText(t, x, y + 0.5);
   }
@@ -219,6 +223,13 @@ export function drawPlayer(canvas, first = {}) {
     box(10, 10, w, h * 3 + 10, 10); ctx.fillStyle = "rgba(28,22,48,.82)"; ctx.fill();
     ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.font = font(px, 700);
     rows.forEach((d, i) => { ctx.fillStyle = "#ffd23c"; ctx.fillText(i + 1, 20, 15 + h * (i + 0.5)); ctx.fillStyle = "#fff"; ctx.fillText(fit(ctx, o.names[d.id], w - 42), 38, 15 + h * (i + 0.5)); });
+  }
+  function startLine(x, top, water, px) {
+    if (x < -80 || x > W + 80) return;
+    ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fillRect(x - 3, top, 7, water);
+    ctx.fillStyle = "#2f9d5c"; ctx.strokeStyle = INK; ctx.lineWidth = 3;
+    for (const y of [top - 34, top + water - 8]) { box(x - 4.5, y, 10, 40, 5); ctx.fill(); ctx.stroke(); }
+    pill(x, top - 36 < 14 ? 16 : top - 34, word("start", "START"), "#8be0a6", clamp(px * 0.2, 12, 16), 160);
   }
   function finishLine(x, top, water, px) {
     if (x < -80 || x > W + 80) return;

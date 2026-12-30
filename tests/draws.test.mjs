@@ -10,7 +10,7 @@ import { calendarView } from "../app/calendar-core.js";
 
 const NOW = Date.parse("2027-01-05T15:00:00Z"), TZ = "America/New_York";
 const good = { game: "DUCK", prize: "$50 gift card", closeDay: "2027-01-06", closeTime: "20:00", gap: "5", winners: "1", seconds: "30" };
-const src = (f) => fs.readFileSync(new URL("../app/" + f, import.meta.url), "utf8");
+const src = (f) => fs.readFileSync(new URL("../app/" + f, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 test("only the Inferno plan has giveaways", () => {
   assert.deepEqual([PLANS.SPARK.giveaways, PLANS.BLAZE.giveaways, PLANS.INFERNO.giveaways], [false, false, true]);

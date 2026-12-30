@@ -86,7 +86,7 @@ function client() {
 
   const feed = () => ({
     game: S.game, names: S.names, me: S.me, order: S.order?.length ? S.order : null, winners: S.count || 1, seed: S.seed || 1, startsAt: replay || S.startsAt || 0, timing: S.timing || null, prize: S.prize, clock,
-    words: { inIt: T("{n} in the draw"), first: T("Be the first to enter"), winner: T("The winner"), winners: T("The winners"), winnerN: T("Winner {n}"), youWon: T("You won!"), you: T("you"), ready: T("Get ready"), finish: T("FINISH"), close: T("Close full screen") },
+    words: { inIt: T("{n} in the draw"), first: T("Be the first to enter"), winner: T("The winner"), winners: T("The winners"), winnerN: T("Winner {n}"), youWon: T("You won!"), you: T("you"), ready: T("Get ready"), start: T("START"), finish: T("FINISH"), close: T("Close full screen") },
     onPhase: (p) => { phase = p; paint(); },
   });
   // eslint-disable-next-line no-undef

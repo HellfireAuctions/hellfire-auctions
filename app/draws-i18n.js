@@ -40,6 +40,7 @@ const WORDS = {
   "You won!": ["¡Ganaste!", "Vous avez gagné !", "Sie haben gewonnen!", "Você ganhou!", "Hai vinto!", "Je hebt gewonnen!"],
   "you": ["tú", "vous", "Sie", "você", "tu", "jij"],
   "Get ready": ["Prepárate", "Préparez-vous", "Bereit machen", "Prepare-se", "Preparati", "Maak je klaar"],
+  "START": ["SALIDA", "DÉPART", "START", "LARGADA", "PARTENZA", "START"],
   "FINISH": ["META", "ARRIVÉE", "ZIEL", "CHEGADA", "ARRIVO", "FINISH"],
 };
 const EMAILS = {

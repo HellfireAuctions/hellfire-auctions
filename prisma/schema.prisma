@@ -449,7 +449,7 @@ model Giveaway {
   playsAt    DateTime?
   drawnAt    DateTime?
   startsAt   DateTime?       // when it starts moving on every screen
-  result     Json?           // { order: every entrant from first to last, passed: winners passed over, seed }
+  result     Json?           // { order: every entrant from first to last, seed }
   notifiedAt DateTime?
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt

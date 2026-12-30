@@ -81,8 +81,8 @@ export const entrantsOf = (g, entries = []) => [
   ...entries.map((e) => ({ key: e.id, name: e.name, customerId: e.customerId })),
 ];
 
-/** The winners: the first ones home, skipping anyone the owner passed over. */
-export const winnerKeys = (result, count) => (result?.order || []).filter((k) => !(result.passed || []).includes(k)).slice(0, count);
+/** The winners: the first ones home. */
+export const winnerKeys = (result, count) => (result?.order || []).slice(0, count);
 
 /** How long everything takes, in milliseconds. The wheel spins once for each winner; the ducks race once. */
 export function timing(game, secs, winners) {
@@ -113,7 +113,6 @@ export function drawState(g, entrants, { customerId = null, now = Date.now() } =
     ...(done ? {
       order: (g.result?.order || []).map((k) => place.get(k)).filter((i) => i != null), seed: g.result?.seed || 1, startsAt: new Date(g.startsAt).getTime(),
       timing: timing(g.game, g.seconds, count), count,
-      // A prize passed on to the next in line after the game: these are who has it now.
       final: winnerKeys(g.result, count).map((k) => place.get(k)).filter((i) => i != null),
     } : {}),
   };

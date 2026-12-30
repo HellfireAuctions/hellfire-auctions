@@ -32,7 +32,7 @@ export async function listDraws(shop) {
       id: g.id, game: g.game, prize: g.prize, title: g.title || "", details: g.details || "", quick: g.quick, winners: g.winners, seconds: g.seconds, mediaId: g.mediaId || "", names,
       closesAt: g.closesAt?.getTime() || null, playsAt: g.playsAt?.getTime() || null, drawnAt: g.drawnAt?.getTime() || null,
       over: g.drawnAt ? g.startsAt.getTime() + timing(g.game, g.seconds, Math.min(g.winners, g.result?.order?.length || 0)).total : null,
-      entered: g._count.entries, total: g._count.entries + names.length, left: g.drawnAt ? (g.result?.order?.length || 0) - (g.result?.passed?.length || 0) - g.winners : 0,
+      entered: g._count.entries, total: g._count.entries + names.length,
       won: winnerKeys(g.result, g.winners).map((k) => (k[0] === "n" && /^n\d+$/.test(k) ? { key: k, name: names[Number(k.slice(1))] || "?" } : { key: k, name: who.get(k)?.name || "?", customerId: who.get(k)?.customerId || null })),
     };
   });
@@ -73,20 +73,6 @@ export async function playNow(shop, id) {
   return drawn?.result?.order?.length ? { ok: true } : { error: "Nobody was in it, so there was nothing to draw." };
 }
 
-/** A winner can't be reached: the prize goes to whoever came home next. */
-export async function passOn(shop, id, key) {
-  const g = await prisma.giveaway.findFirst({ where: { id, shop, drawnAt: { not: null } } });
-  if (!g || !winnerKeys(g.result, g.winners).includes(key)) return { error: "That winner was already changed." };
-  if (g.result.order.length - (g.result.passed || []).length <= g.winners) return { error: "There's nobody left in line." };
-  const result = { ...g.result, passed: [...(g.result.passed || []), key] };
-  const next = winnerKeys(result, g.winners).find((k) => !winnerKeys(g.result, g.winners).includes(k));
-  // Only if nobody changed it in the meantime (two tabs).
-  const { count } = await prisma.giveaway.updateMany({ where: { id, updatedAt: g.updatedAt }, data: { result } });
-  if (!count) return { error: "That winner was already changed." };
-  const e = await prisma.giveawayEntry.findUnique({ where: { id: next } }).catch(() => null);
-  if (e?.customerId) tell("notifyDrawWinner", { shop, giveaway: g, customerId: e.customerId });
-  return { ok: true };
-}
 export const deleteDraw = (shop, id) => prisma.giveaway.deleteMany({ where: { id, shop } });
 export const entrantNames = async (shop, id) => {
   const g = await prisma.giveaway.findFirst({ where: { id, shop } });
@@ -179,7 +165,7 @@ async function drawOnce(id, { countdown = COUNTDOWN_MS, notified = false } = {})
   if (!g || g.drawnAt) return g;
   const keys = entrantsOf(g, await entriesOf(id)).map((e) => e.key);
   const now = Date.now();
-  const result = { order: shuffle(keys, (n) => crypto.randomInt(n)), passed: [], seed: crypto.randomInt(1, 2 ** 31) };
+  const result = { order: shuffle(keys, (n) => crypto.randomInt(n)), seed: crypto.randomInt(1, 2 ** 31) };
   // Only counts if it is still waiting to be drawn: a second try at the same moment changes nothing.
   await prisma.giveaway.updateMany({ where: { id, drawnAt: null }, data: { result, drawnAt: new Date(now), startsAt: new Date(now + countdown), ...(notified || !keys.length ? { notifiedAt: new Date(now) } : {}) } });
   const saved = await prisma.giveaway.findUnique({ where: { id } });

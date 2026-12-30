@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Form, useActionData, useFetcher, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { authenticate } from "../shopify.server";
 import { MEDIA_SCOPES, mediaAllowed, mediaFor } from "../calendar-media.server";
-import { deleteDraw, drawsAllowed, drawsPaid, entrantNames, listDraws, passOn, playNow, quickDraw, removeEntry, saveDraw } from "../draws.server";
+import { deleteDraw, drawsAllowed, drawsPaid, entrantNames, listDraws, playNow, quickDraw, removeEntry, saveDraw } from "../draws.server";
 import { addToMainMenu, findInMenus } from "../store-menu.server";
 import { validZone } from "../calendar-core";
 import { DRAW_GAMES, GAPS, MAX_WINNERS, RACE_SECONDS, firstTimes } from "../draws-core";
@@ -43,7 +43,6 @@ export const action = async ({ request }) => {
   if (intent === "save") return said(await saveDraw(shop, id, Object.fromEntries(form), await storeZone(admin)), id ? "Giveaway saved." : "Your giveaway is open. Shoppers can enter now.");
   if (intent === "quick") return quickDraw(shop, Object.fromEntries(form));
   if (intent === "play") return said(await playNow(shop, id), "It's playing now. Open the giveaway page to watch.");
-  if (intent === "next") return said(await passOn(shop, id, String(form.get("key") || "")), "The prize goes to the next in line. If they entered on your store, they get the winner's email.");
   if (intent === "remove") { await removeEntry(shop, id, String(form.get("key") || "")); return { message: "Taken out of the draw." }; }
   if (intent === "delete") { await deleteDraw(shop, id); return { message: "Giveaway deleted.", saved: Date.now() }; }
   if (intent === "menu") return addToMainMenu(admin, { title: "Giveaway", path: PATH });
@@ -193,9 +192,6 @@ export function Row({ g, now, tz, page, store, busy, paid, onEdit }) {
         <div key={w.key} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: 15 }}>
           <strong>Winner: {w.name}</strong>
           {w.customerId && /^\d+$/.test(w.customerId) ? <s-link href={`https://admin.shopify.com/store/${store}/customers/${w.customerId}`} target="_blank">See this customer</s-link> : null}
-          {!g.quick && g.left > 0 ? sure === w.key
-            ? <><s-button variant="primary" disabled={busy || undefined} onClick={() => act({ intent: "next", key: w.key })}>Yes, give it to the next in line</s-button><s-button onClick={() => setSure("")}>Never mind</s-button></>
-            : <s-button variant="tertiary" onClick={() => setSure(w.key)}>Can&rsquo;t reach them?</s-button> : null}
         </div>
       )) : <div style={{ fontSize: 15 }}>Nobody entered.</div> : null}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>

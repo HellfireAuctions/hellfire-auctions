@@ -62,7 +62,7 @@ test("what a page is told, before and after", () => {
   assert.deepEqual([before.phase, before.names, before.me, before.order], ["OPEN", ["Pat", "Pat", "Ann B.", "Cy D."], 3, undefined]);
   assert.equal(drawState(g, all, { customerId: "99", now: NOW }).me, -1);
   assert.equal(phaseOf(g, NOW + 2000), "CLOSED");
-  const drawn = { ...g, drawnAt: new Date(NOW), startsAt: new Date(NOW + 8000), result: { order: ["c2", "n1", "c1", "n0"], passed: [], seed: 5 } };
+  const drawn = { ...g, drawnAt: new Date(NOW), startsAt: new Date(NOW + 8000), result: { order: ["c2", "n1", "c1", "n0"], seed: 5 } };
   // somebody whose entry landed a moment too late is not in it and moves nobody
   const after = drawState(drawn, [...all, { key: "c9", name: "Late", customerId: "9" }], { customerId: "9", now: NOW });
   assert.deepEqual([after.order, after.final, after.me, after.names.length, after.phase], [[3, 1, 2, 0], [3, 1], -1, 4, "PLAYING"]);
@@ -70,10 +70,9 @@ test("what a page is told, before and after", () => {
   assert.ok(!JSON.stringify(after).includes("customerId"));
 });
 
-test("next in line, in the order they came home", () => {
-  const result = { order: ["a", "b", "c", "d"], passed: ["a"] };
-  assert.deepEqual(winnerKeys(result, 2), ["b", "c"]);
-  assert.deepEqual(winnerKeys({ order: ["a"], passed: ["a"] }, 2), []);
+test("the winners are the first ones home", () => {
+  assert.deepEqual(winnerKeys({ order: ["a", "b", "c", "d"] }, 2), ["a", "b"]);
+  assert.deepEqual(winnerKeys({ order: ["a"] }, 2), ["a"]);
   assert.deepEqual(winnerKeys(null, 2), []);
 });
 

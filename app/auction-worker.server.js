@@ -9,6 +9,7 @@ import { publish } from "./live-hub.server.js";
 import { selfTestIfDue, selfTestAfterBoot } from "./self-test.server.js";
 import { orphanSweepIfDue, orphanSweepAfterBoot } from "./orphan-sweep.server.js";
 import { startDropsFollowUp } from "./drops-followup.server.js";
+import { eraseOldDraws, startDraws } from "./draws.server.js";
 import { eraseOldLiveDrops } from "./live-drops-erasure.server.js";
 import { memoDelete } from "./memo.server.js";
 import { onDataChanged } from "./live-cache.server.js";
@@ -848,6 +849,7 @@ let lastRetention = 0;
 async function retentionSweep() {
   if (Date.now() - lastRetention < 12 * 3600_000) return;
   lastRetention = Date.now();
+  await eraseOldDraws().catch((error) => console.error("[giveaways] clean-up:", error?.message || error));
   const cutoff = new Date(Date.now() - 730 * 24 * 3600_000);
   try {
     const removedShows = await eraseOldLiveDrops({ db: prisma });
@@ -1549,6 +1551,7 @@ if (!globalThis.__HELLFIRE_AUCTION_WORKER__) {
   selfTestAfterBoot((subject, lines) => alertOwner("self-test", subject, lines));
   orphanSweepAfterBoot();
   startDropsFollowUp();
+  startDraws();
   runScheduledTick().catch((error) =>
     console.error("[hellfire-auctions] initial settlement failed:", error),
   );

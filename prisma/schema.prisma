@@ -432,6 +432,46 @@ model CalendarEvent {
   @@index([shop, startDay])
 }
 
+// Giveaways for every store: Spin the Wheel and the Duck Race (see draws.server.js).
+model Giveaway {
+  id         String          @id @default(cuid())
+  shop       String
+  game       String          // WHEEL | DUCK
+  title      String?
+  prize      String          @default("")
+  details    String?
+  names      Json            @default("[]") // names the owner typed or pasted in
+  winners    Int             @default(1)
+  seconds    Int             @default(30)
+  quick      Boolean         @default(false) // drawn on the owner's screen from a list; never on the store
+  mediaId    String?         // a picture of the prize, in the store's own Shopify Files
+  closesAt   DateTime?
+  playsAt    DateTime?
+  drawnAt    DateTime?
+  startsAt   DateTime?       // when it starts moving on every screen
+  result     Json?           // { order: every entrant from first to last, passed: winners passed over, seed }
+  notifiedAt DateTime?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  entries    GiveawayEntry[]
+
+  @@index([shop, createdAt])
+  @@index([drawnAt, playsAt])
+}
+
+model GiveawayEntry {
+  id         String   @id @default(cuid())
+  giveawayId String
+  shop       String
+  customerId String
+  name       String   // what other shoppers see: first name and last initial
+  createdAt  DateTime @default(now())
+  giveaway   Giveaway @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+
+  @@unique([giveawayId, customerId])
+  @@index([shop, customerId])
+}
+
 // Live carts: what is in shoppers' carts, kept for 2 weeks (see live-carts.server.js).
 model LiveCartBook {
   shop      String   @id

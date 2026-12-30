@@ -160,17 +160,19 @@ async function sendEmail(args) {
   }
 }
 
-async function sendEmailRaw({ to, subject, heading, lines, buttonLabel, buttonUrl, shopName, replyTo, imageUrl, prefsUrl: manageUrl, lang }) {
+async function sendEmailRaw({ to, subject, heading, lines, buttonLabel, buttonUrl, shopName, replyTo, imageUrl, prefsUrl: manageUrl, lang, plain = false }) {
   // Buyer emails are written in English and translated here for buyers whose account language is Spanish.
   if (lang && lang !== "en") ({ subject, heading, lines, buttonLabel } = translateEmailParts(lang, { subject, heading, lines, buttonLabel }));
   const words = footerWords(lang);
+  // `plain`: not about an auction, so the small print stops after the app's name.
+  const sent = plain ? words.sent(shopName).replace(/(Hellfire Auctions)[^]*$/, "$1.") : words.sent(shopName);
   const htmlLines = lines.map((line) => `<p style="margin:0 0 12px">${escapeHtml(line)}</p>`).join("");
   const button = buttonUrl
     ? `<p style="margin:20px 0"><a href="${escapeHtml(buttonUrl)}" style="background:#ff3b30;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">${escapeHtml(buttonLabel)}</a></p>`
     : "";
   const html = `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#151515">
     ${imageUrl && /^https:\/\//.test(imageUrl) ? `<p style="margin:0 0 16px"><img src="${escapeHtml(imageUrl)}" alt="" style="max-width:100%;max-height:320px;border-radius:10px;display:block"></p>` : ""}<h2 style="margin:0 0 16px">${escapeHtml(heading)}</h2>${htmlLines}${button}
-    <p style="margin:24px 0 0;font-size:12px;color:#777">${escapeHtml(words.sent(shopName))}${manageUrl ? ` <a href="${escapeHtml(manageUrl)}" style="color:#777">${escapeHtml(words.manage)}</a>.` : ""}</p>
+    <p style="margin:24px 0 0;font-size:12px;color:#777">${escapeHtml(sent)}${manageUrl ? ` <a href="${escapeHtml(manageUrl)}" style="color:#777">${escapeHtml(words.manage)}</a>.` : ""}</p>
   </div>`;
   const text = [heading, "", ...lines, buttonUrl ? `\n${buttonLabel}: ${buttonUrl}` : "", manageUrl ? `\n${words.manage}: ${manageUrl}` : ""].join("\n");
 
@@ -827,6 +829,7 @@ export async function emailDataRequest({ shop, customerId, report }) {
       `Shopify sent a data request for customer ${customerId}${data?.customer?.email ? ` (${data.customer.email})` : ""}.`,
       `Records held: ${report.bids} bid(s) on ${report.auctions} auction(s), ${report.watches} watch(es), ${report.notices} email notice record(s). Blocked by you: ${report.blocked ? "yes" : "no"}.`,
       report.liveDrops && report.liveDrops.claims ? `Live Drops: ${report.liveDrops.claims} claim(s) (${liveRows.join("; ")}), ${report.liveDrops.invoices} invoice(s), ${report.liveDrops.paid} paid, ${report.liveDrops.unpaidStrikes} unpaid.` : "No Live Drops records are held.",
+      report.giveaways?.length ? `Giveaways entered: ${report.giveaways.length} (${report.giveaways.slice(0, 25).map((e) => e.giveaway?.prize || "a giveaway").join("; ")}), shown as "${report.giveaways[0].name}".` : "No giveaway entries are held.",
       rows.length ? `Visible bid amounts: ${rows.join("; ")}` : "No bid amounts are held.",
       "The app stores no name, address or payment details. Please share this with the customer if they asked for it.",
     ],
@@ -1033,6 +1036,7 @@ async function sendRewardsEmail({ shop, member, build }) {
     replyTo: info.contactEmail || info.email || undefined,
     prefsUrl: prefsUrl(shop, member.customerId, lang),
     lang,
+    plain: true,
   });
 }
 
@@ -1071,6 +1075,46 @@ export async function notifyRewardsExpiring({ shop, member, expires, value }) {
         ],
       };
     },
+  });
+}
+
+// ---------- Giveaways (the wheel and the duck race) ----------
+
+const drawPageLink = (shop, info, id) => `${String(info?.primaryDomain?.url || `https://${shop}`).replace(/\/$/, "")}/apps/hellfire-auctions/giveaway?g=${encodeURIComponent(id)}`;
+async function drawCustomer(shop, customerId) {
+  const { admin } = await unauthenticated.admin(shop);
+  const response = await admin.graphql(`#graphql
+    query GiveawayWinner($id: ID!) { customer(id: $id) { displayName email } }`, { variables: { id: `gid://shopify/Customer/${customerId}` } });
+  return (await response.json())?.data?.customer || {};
+}
+
+/** Tells a shopper they won. The email address is read from Shopify now and never stored. */
+export async function notifyDrawWinner({ shop, giveaway, customerId }) {
+  if (!notificationsEnabled()) return;
+  const [info, who, lang] = await Promise.all([rewardsShop(shop), drawCustomer(shop, customerId), customerLanguage(shop, customerId)]);
+  if (!who.email) return;
+  const name = info.name || shop;
+  await sendEmail({
+    to: who.email, subject: `You won: ${giveaway.prize}`, heading: "You won the giveaway!",
+    lines: [`Your name was drawn in ${name}'s giveaway, and you won: ${giveaway.prize}.`, "The store will be in touch about getting it to you. You can reply to this email to reach them."],
+    buttonLabel: "See the giveaway", buttonUrl: drawPageLink(shop, info, giveaway.id), shopName: name, replyTo: info.contactEmail || info.email || undefined, lang, plain: true,
+  });
+}
+
+/** Tells the owner who won and how to reach them. */
+export async function notifyDrawOwner({ shop, giveaway, winners, total }) {
+  if (!notificationsEnabled()) return;
+  const info = await rewardsShop(shop), to = info.email || info.contactEmail;
+  if (!to || !winners.length) return;
+  const lines = [];
+  for (const w of winners) {
+    const c = w.customerId ? await drawCustomer(shop, w.customerId).catch(() => ({})) : {};
+    lines.push(`Winner: ${c.displayName || w.name}${c.email ? ` (${c.email})` : ""}`);
+  }
+  await sendEmail({
+    to, subject: `Your giveaway has ${winners.length === 1 ? "a winner" : `${winners.length} winners`}: ${giveaway.prize}`, heading: "The giveaway is over",
+    lines: [`Prize: ${giveaway.prize}. ${total} ${total === 1 ? "name was" : "names were"} in the draw.`, ...lines, winners.some((w) => w.customerId) ? "Winners who entered on your store got an email from us. It's up to you to get the prize to them." : "Those names were ones you added, so please let them know yourself."],
+    buttonLabel: "See the giveaway", buttonUrl: drawPageLink(shop, info, giveaway.id), shopName: info.name || "your store", plain: true,
   });
 }
 

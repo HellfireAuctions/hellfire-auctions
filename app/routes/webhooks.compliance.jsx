@@ -6,6 +6,7 @@ import { readWebhook, guardWebhook } from "../webhook-guard.server";
 import { customerData, forgetCustomer, forgetShop } from "../rewards.server";
 import { forgetCalendar } from "../calendar.server";
 import { forgetCartCustomer, forgetCarts } from "../live-carts.server";
+import { drawDataFor, forgetDrawCustomer, forgetDraws } from "../draws.server";
 
 // Rewards: points balance, tier and history (shown in the customer's data report).
 async function rewardsDataFor(shop, customerId) {
@@ -43,6 +44,7 @@ export const action = async ({ request }) => {
           blocked: Boolean(await db.blockedBidder.findUnique({ where: { shop_customerId: { shop, customerId } } })),
           liveDrops: await liveDropsDataFor({ shop, customerId }),
           rewards: await rewardsDataFor(shop, customerId),
+          giveaways: await drawDataFor(shop, customerId),
           events: events.map((e) => ({ title: e.auction?.title || "Auction", amount: e.amount, at: e.createdAt })),
         };
         await emailDataRequest({ shop, customerId, report }).catch((error) => console.error("[compliance] data request email failed:", error?.message || error));
@@ -63,6 +65,7 @@ export const action = async ({ request }) => {
         await eraseCustomerLiveDrops({ shop, customerId });
         await forgetCustomer(shop, customerId);
         await forgetCartCustomer(shop, customerId);
+        await forgetDrawCustomer(shop, customerId);
         await db.auction.updateMany({
           where: { shop, winnerId: { in: [customerId, `gid://shopify/Customer/${customerId}`] } },
           data: { winnerId: null },
@@ -86,6 +89,7 @@ export const action = async ({ request }) => {
       await forgetShop(shop);
       await forgetCalendar(shop);
       await forgetCarts(shop);
+      await forgetDraws(shop);
       console.log(`[compliance] shop data erased for ${shop}`);
       break;
     }

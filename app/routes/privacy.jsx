@@ -37,12 +37,13 @@ export default function Privacy() {
         <li>The bidder&rsquo;s Shopify customer ID, their bid amounts, their maximum bid, and the time of each bid.</li>
         <li>
           The bidder&rsquo;s email address and first name are read from Shopify only at the moment we send an auction email
-          (an &ldquo;outbid&rdquo; notice or a &ldquo;1 hour left&rdquo; reminder). We do not store email addresses in our database.
+          (an &ldquo;outbid&rdquo; notice or a &ldquo;1 hour left&rdquo; reminder). We do not store email addresses for auctions. The two optional features that do are listed below.
         </li>
         <li>A record that a notice was sent (customer ID, auction, notice type and time), so nobody receives the same notice twice.</li>
         <li>The bidder&rsquo;s preferred language (for example Spanish), read from their Shopify customer account when we send an email so the email is in their language. We do not store it.</li>
         <li>A record of each unpaid sale (customer ID and auction). If a winner does not pay within the payment window, the merchant can see how many unpaid sales that bidder has, and can choose to have the App block bidders who reach a limit the merchant sets. These records are deleted with the customer&rsquo;s other data.</li>
         <li>Only in stores that turn on Live Carts: what is in a shopper&rsquo;s cart (items, quantities and total), when it changed, whether it was bought, and, when the shopper is signed in or has started checking out, their customer ID, name and email. Only the merchant sees this. It is deleted automatically after 2 weeks.</li>
+        <li>Only in stores that turn on Rewards: a record for each member with their customer ID, name, email, points, tier, money spent in the store, referral code, birthday if they choose to save it (month and day only), and a history of points earned and spent. To give points, the App reads each order when it is paid or refunded. The merchant can see and download these records.</li>
           <li>Totals only, such as &ldquo;7 bidders&rdquo; and &ldquo;12 watching&rdquo;, are shown to shoppers on an auction. Names are never shown.</li>
         <li>When an auction ends, the winner&rsquo;s Shopify customer ID is used to create a Shopify draft order and invoice in the merchant&rsquo;s store.</li>
         <li>In a Live Drops show: the shopper&rsquo;s Shopify customer ID, each item they claim (the item, quantity and time), and whether their combined invoice was sent and paid. When the show ends, the customer ID is used to create one Shopify draft order and invoice for everything that shopper claimed. As with auctions, we do not store email addresses. An unpaid Live Drops invoice counts as an unpaid sale, in the same way as an unpaid auction.</li>
@@ -56,6 +57,7 @@ export default function Privacy() {
         <li>To run Live Drops shows: accept claims first-come, keep each item&rsquo;s remaining count accurate, keep the store&rsquo;s stock right, and invoice each shopper once for everything they claimed.</li>
         <li>To email bidders about auctions they bid on or watch (outbid notices, reminders, results, and winner and payment notices).</li>
         <li>To record unpaid sales, so merchants can offer an item to the next bidder or block repeat non-payers.</li>
+        <li>To run Rewards in stores that turn it on: give points, keep tiers, pay referral and birthday points, add store credit when a member trades points in, and email members about their points.</li>
         <li>To enforce plan limits and keep the service secure and working.</li>
       </ul>
       <p>We do not sell personal information, use it for advertising, or build profiles of shoppers. The App&rsquo;s storefront code sets no tracking cookies.</p>
@@ -75,8 +77,8 @@ export default function Privacy() {
       <h2 style={S.h2}>5. Retention and deletion</h2>
       <ul>
         <li>When a merchant uninstalls the App, their store&rsquo;s access credentials are removed right away and their open auctions and live shows are stopped.</li>
-        <li>When Shopify sends the store data-erasure request (about 48 hours after uninstall), we delete that store&rsquo;s auctions, bids, notice records, Live Drops shows, items, claims and invoice records, settings, calendar, Live Carts and plan record.</li>
-        <li>When Shopify sends a customer data-erasure request, we delete that customer&rsquo;s bids, Live Drops claims and invoice records, and notice records, remove them as a recorded winner, and remove their name and details from Live Carts.</li>
+        <li>When Shopify sends the store data-erasure request (about 48 hours after uninstall), we delete that store&rsquo;s auctions, bids, notice records, Live Drops shows, items, claims and invoice records, settings, calendar, Live Carts, Rewards records and plan record.</li>
+        <li>When Shopify sends a customer data-erasure request, we delete that customer&rsquo;s bids, Live Drops claims and invoice records, and notice records, remove them as a recorded winner, remove their name and details from Live Carts, and delete their Rewards record.</li>
         <li>Auction and Live Drops records, including bids, claims and notice records, are also deleted automatically 24 months after the auction or show ends.</li>
         <li>Encrypted weekly backups are kept for up to 30 days, so a record erased on request can remain in a backup for that long.</li>
         <li>Each bidder's choices about optional emails (outbid alerts, reminders, results) are stored so we respect them, and are deleted with the rest of their data.</li>

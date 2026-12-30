@@ -13,13 +13,13 @@ export default function Security() {
       <div style={S.hero}>
         <div style={{ fontSize: 13, letterSpacing: "0.12em", textTransform: "uppercase", color: "#ffd60a", fontWeight: 700 }}>Hellfire Auctions</div>
         <h1 style={{ margin: "6px 0 4px", fontSize: 32 }}>Security &amp; Incident Response Policy</h1>
-        <div>Effective October 2, 2026</div>
+        <div>Effective December 29, 2026</div>
       </div>
 
       <h2 style={S.h2}>1. How data is protected</h2>
       <ul>
         <li><strong>Encryption:</strong> all traffic uses HTTPS/TLS; the database encrypts data at rest and requires encrypted connections.</li>
-        <li><strong>Minimal data:</strong> we store customer IDs and bid details only. Email addresses are read from Shopify at send time and are not stored.</li>
+        <li><strong>Minimal data:</strong> for auctions we store customer IDs and bid details only, and email addresses are read from Shopify at send time and are not stored. In stores that turn on Live Carts or Rewards we also store the shopper details those features need, as listed in our Privacy Policy.</li>
         <li><strong>Verified requests:</strong> every storefront and webhook request is checked against Shopify&rsquo;s signature before it is processed.</li>
         <li><strong>Access control:</strong> only the app owner can access production systems. Accounts use strong unique passwords and two-step verification. The database blocks outside connections.</li>
         <li><strong>Logging:</strong> the server logs bids and data requests with timestamps and customer IDs (no email addresses or payment data).</li>

@@ -2934,7 +2934,7 @@ export default function AuctionsPage() {
               <strong>Offer the item to the next bidder automatically</strong>
               <br />
               <span style={{ fontSize: 13, color: "#616161" }}>
-                If a winner hasn&rsquo;t paid after 4 days (and two reminders), the item is offered to the next-highest bidder at their own maximum bid. This happens once per auction, and you get an email when it does.
+                If a winner hasn&rsquo;t paid after 4 days (and at least one reminder), the item is offered to the next-highest bidder at their own maximum bid. This happens once per auction, and it shows on the auction here.
               </span>
             </span>
           </label>

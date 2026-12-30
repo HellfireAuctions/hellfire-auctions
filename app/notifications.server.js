@@ -7,6 +7,7 @@ import { getShopPlan } from "./plans.server.js";
 
 import { prefsUrl, prefsAllow } from "./prefs.server.js";
 import { translateEmailParts, footerWords, normalizeLang } from "./email-i18n.server.js";
+import { emailBudget, emailWanted, leanEmails } from "./email-rules.js";
 
 const RESEND_URL = "https://api.resend.com/emails";
 const OUTBID_WINDOW_MS = 10 * 60_000; // at most one outbid email per bidder per auction per 10 minutes
@@ -149,7 +150,13 @@ function auctionLink(data) {
   return base && data?.product?.handle ? `${base.replace(/\/$/, "")}/products/${data.product.handle}` : null;
 }
 
+// `optional` (the store) marks an email that waits for nobody: it is skipped when the shared allowance runs low.
+const budget = (globalThis.__HF_EMAIL_BUDGET__ ||= emailBudget());
 async function sendEmail(args) {
+  if (args.optional && !budget.room(args.optional)) {
+    console.log("[notify] optional email skipped to save the allowance", JSON.stringify({ shop: args.optional }));
+    return false;
+  }
   try {
     const result = await sendEmailRaw(args);
     globalThis.__HF_EMAIL_FAILS__ = 0;
@@ -160,7 +167,7 @@ async function sendEmail(args) {
   }
 }
 
-async function sendEmailRaw({ to, subject, heading, lines, buttonLabel, buttonUrl, shopName, replyTo, imageUrl, prefsUrl: manageUrl, lang, plain = false }) {
+async function sendEmailRaw({ optional, to, subject, heading, lines, buttonLabel, buttonUrl, shopName, replyTo, imageUrl, prefsUrl: manageUrl, lang, plain = false }) {
   // Buyer emails are written in English and translated here for buyers whose account language is Spanish.
   if (lang && lang !== "en") ({ subject, heading, lines, buttonLabel } = translateEmailParts(lang, { subject, heading, lines, buttonLabel }));
   const words = footerWords(lang);
@@ -195,14 +202,37 @@ async function sendEmailRaw({ to, subject, heading, lines, buttonLabel, buttonUr
   if (!response.ok) {
     throw new Error(`email provider HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
   }
+  budget.sent(response.headers, optional);
+}
+
+// Shopify emails its own invoices, which costs us nothing. Other stores' winners hear from Shopify, in their own language,
+// with the store's name on it; our own email is only the backup. Returns true when Shopify sent it.
+export async function shopifyInvoiceEmail({ shop, customerId, draftId, subject, lines }) {
+  if (!draftId) return false;
+  try {
+    const lang = await customerLanguage(shop, customerId);
+    const words = lang === "en" ? { subject, lines } : translateEmailParts(lang, { subject, heading: "", lines, buttonLabel: "" });
+    const { admin } = await unauthenticated.admin(shop);
+    const json = await (await admin.graphql(`#graphql
+      mutation SendInvoice($id: ID!, $email: EmailInput) { draftOrderInvoiceSend(id: $id, email: $email) { draftOrder { id } userErrors { message } } }`,
+    { variables: { id: draftId, email: { subject: words.subject, customMessage: words.lines.join("\n\n") } } })).json();
+    const errors = (json?.errors || []).concat(json?.data?.draftOrderInvoiceSend?.userErrors || []);
+    if (errors.length || !json?.data?.draftOrderInvoiceSend?.draftOrder?.id) throw new Error(errors.map((e) => e.message).join("; ") || "no answer");
+    console.log("[notify] invoice email sent by Shopify", JSON.stringify({ shop, draftId }));
+    return true;
+  } catch (error) {
+    console.error("[notify] Shopify couldn't send the invoice email:", error?.message || error);
+    return false;
+  }
 }
 
 // Called after a bid commits, for the bidder who just lost the lead.
 export async function notifyOutbid({ shop, auction, outbidCustomerId, currentBid }) {
   if (!notificationsEnabled() || !outbidCustomerId) return;
+  // Other stores: at most two for each auction, the first time and once more in the final hour, when it matters most.
+  const key = leanEmails(shop) ? (new Date(auction.endsAt).getTime() - Date.now() < ENDING_SOON_MS ? "last" : "1") : String(Math.floor(Date.now() / OUTBID_WINDOW_MS));
   try {
     if (!(await getShopPlan(shop)).emails) return;
-    const key = String(Math.floor(Date.now() / OUTBID_WINDOW_MS));
     const fresh = await claimNotice({ auctionId: auction.id, customerId: outbidCustomerId, type: "OUTBID", key });
     if (!fresh) return;
 
@@ -213,6 +243,7 @@ export async function notifyOutbid({ shop, auction, outbidCustomerId, currentBid
 
     const title = data?.product?.title || auction.title;
     await sendEmail({
+      optional: shop,
       to: email,
       subject: `You've been outbid on ${title}`,
       heading: "You've been outbid!",
@@ -230,7 +261,7 @@ export async function notifyOutbid({ shop, auction, outbidCustomerId, currentBid
     });
     console.log("[notify] outbid email sent", JSON.stringify({ auctionId: auction.id, customerId: outbidCustomerId }));
   } catch (error) {
-    await releaseNotice({ auctionId: auction.id, customerId: outbidCustomerId, type: "OUTBID", key: String(Math.floor(Date.now() / OUTBID_WINDOW_MS)) });
+    await releaseNotice({ auctionId: auction.id, customerId: outbidCustomerId, type: "OUTBID", key });
     console.error("[notify] outbid email failed:", error?.message || error);
   }
 }
@@ -253,6 +284,11 @@ export async function sendEndingSoonReminders() {
       try {
         const fresh = await claimNotice({ auctionId: auction.id, customerId: bid.bidderId, type: "ENDING_SOON", key: "1h" });
         if (!fresh) continue;
+        if (leanEmails(auction.shop)) {
+          if (bid.bidderId === leaderId) continue; // winning: nothing to do
+          const told = await prisma.auctionNotification.findFirst({ where: { auctionId: auction.id, customerId: String(bid.bidderId), type: "OUTBID", sentAt: { gte: new Date(Date.now() - 3 * 3600_000) } }, select: { id: true } });
+          if (told) continue;
+        }
 
         const data = await lookup(auction.shop, bid.bidderId, auction.productId);
     useCurrency(data);
@@ -262,6 +298,7 @@ export async function sendEndingSoonReminders() {
         const title = data?.product?.title || auction.title;
         const winning = bid.bidderId === leaderId;
         await sendEmail({
+          optional: auction.shop,
           to: email,
           subject: `1 hour left: ${title}`,
           heading: "Less than 1 hour left",
@@ -300,7 +337,7 @@ if (!globalThis.__HELLFIRE_NOTIFY_STATUS__) {
 
 // Tells the store owner the result of an auction (sold, unsold or reserve not met). Sent once.
 export async function notifyMerchantEnded({ auction, winnerId, reserveMet }) {
-  if (!notificationsEnabled()) return;
+  if (!notificationsEnabled() || !emailWanted(auction.shop, "MERCHANT_ENDED")) return;
   if (!(await getShopPlan(auction.shop)).emails) return;
   try {
     const fresh = await claimNotice({ auctionId: auction.id, customerId: "merchant", type: "MERCHANT_ENDED", key: "1" });
@@ -337,6 +374,7 @@ export async function notifyMerchantEnded({ auction, winnerId, reserveMet }) {
           "You can relist it from the Hellfire Auctions app with one click.",
         ];
     await sendEmail({
+      optional: auction.shop,
       to,
       subject: winnerId ? `Sold: ${title} for ${bidText(auction, auction.currentBid)}` : `Auction ended: ${title}`,
       heading: winnerId ? "Your auction sold!" : "Your auction ended",
@@ -377,7 +415,7 @@ export async function alertOwner(kind, subject, lines) {
 
 // Tells the high bidder the auction ended below the reserve: no sale, no charge. Sent once.
 export async function notifyReserveNotMet({ auction, customerId }) {
-  if (!notificationsEnabled()) return;
+  if (!notificationsEnabled() || !emailWanted(auction.shop, "RESERVE_NOT_MET")) return;
   try {
     if (!(await getShopPlan(auction.shop)).emails) return;
     const fresh = await claimNotice({ auctionId: auction.id, customerId, type: "RESERVE_NOT_MET", key: "1" });
@@ -487,6 +525,7 @@ const PAY_WINDOW_HOURS = 96;
 export async function sendPaymentReminder({ auction, key }) {
   if (!notificationsEnabled()) return { sent: false, reason: "off" };
   if (!(await getShopPlan(auction.shop)).emails) return { sent: false, reason: "plan" };
+  if (key === "d1" && !emailWanted(auction.shop, "PAY_REMINDER_D1")) return { sent: false, reason: "one reminder is enough" };
   const notice = { auctionId: auction.id, customerId: String(auction.winnerId), type: "PAY_REMINDER", key };
   if (!(await claimNotice(notice))) return { sent: false, reason: "already" };
   try {
@@ -506,10 +545,8 @@ export async function sendPaymentReminder({ auction, key }) {
     const combinedItems = sameInvoice.length > 1;
     const combinedTotal = sameInvoice.reduce((s, x) => s + Number(x.currentBid || 0), 0);
     const due = new Date(new Date(base).getTime() + PAY_WINDOW_HOURS * 3600_000);
-    await sendEmail({
-      to: email,
+    const words = {
       subject: `Reminder: complete your purchase of ${title}`,
-      heading: "Your purchase is waiting",
       lines: [
         "Hey there,",
         combinedItems
@@ -517,6 +554,12 @@ export async function sendPaymentReminder({ auction, key }) {
           : `You won "${title}" with a winning bid of ${bidText(auction, auction.currentBid)}, but your purchase isn't complete yet.`,
         `Please pay by ${friendlyTime(due, data?.shop?.ianaTimezone)} so the seller can ship it to you.`,
       ],
+    };
+    if (leanEmails(auction.shop) && (await shopifyInvoiceEmail({ shop: auction.shop, customerId: auction.winnerId, draftId: auction.winnerDraftOrderId, ...words }))) return { sent: true };
+    await sendEmail({
+      to: email,
+      ...words,
+      heading: "Your purchase is waiting",
       buttonLabel: "Complete your purchase",
       buttonUrl: auction.winnerCheckoutUrl,
       shopName: data?.shop?.name || "the store",
@@ -568,7 +611,7 @@ export async function notifyMerchantUnpaid({ auction }) {
 
 // After an auction sells, tell the other bidders it ended (once each; plan-gated like other bidder emails).
 export async function notifyLosers({ auction }) {
-  if (!notificationsEnabled() || !auction.winnerId) return;
+  if (!notificationsEnabled() || !auction.winnerId || !emailWanted(auction.shop, "LOST")) return;
   if (!(await getShopPlan(auction.shop)).emails) return;
   const others = await prisma.bid.findMany({
     where: { auctionId: auction.id, NOT: { bidderId: String(auction.winnerId) } },
@@ -589,6 +632,7 @@ export async function notifyLosers({ auction }) {
       const title = data?.product?.title || auction.title;
       const base = data?.shop?.primaryDomain?.url;
       await sendEmail({
+        optional: auction.shop,
         to: email,
         subject: `Auction ended: ${title}`,
         heading: "This auction has ended",
@@ -631,6 +675,7 @@ export async function notifyWatchersStarted({ auction }) {
       }
       const title = data?.product?.title || auction.title;
       await sendEmail({
+        optional: auction.shop,
         to: email,
         subject: `Now live: ${title}`,
         heading: "The auction you're watching has started",
@@ -678,7 +723,9 @@ export async function sendWatcherReminders() {
           continue;
         }
         const title = data?.product?.title || auction.title;
+        if (leanEmails(auction.shop) && (await prisma.auctionNotification.findFirst({ where: { auctionId: auction.id, customerId: w.customerId, type: "WATCH_START" }, select: { id: true } }))) continue; // one email for each watched auction
         await sendEmail({
+          optional: auction.shop,
           to: email,
           subject: `1 hour left: ${title}`,
           heading: "Less than 1 hour left",
@@ -705,7 +752,7 @@ export async function sendWatcherReminders() {
 
 // A test auction on a live store ended: tell the merchant who would have won, and that nothing was created.
 export async function notifyMerchantTestEnded({ auction, topBidderId }) {
-  if (!notificationsEnabled()) return;
+  if (!notificationsEnabled() || !emailWanted(auction.shop, "MERCHANT_TEST_ENDED")) return;
   const notice = { auctionId: auction.id, customerId: "merchant", type: "MERCHANT_TEST_ENDED", key: "1" };
   try {
     if (!(await claimNotice(notice))) return;
@@ -843,6 +890,7 @@ export async function emailDataRequest({ shop, customerId, report }) {
 // app finally gives up. This is an important operational email, so it is not limited by plan.
 export async function notifyMerchantSettleFailed({ auction, error, final }) {
   if (!notificationsEnabled()) return;
+  if (!final && !emailWanted(auction.shop, "MERCHANT_SETTLE_FAIL_FIRST")) return; // the app is still trying: nothing to do yet
   if (auction.isTest) return; // tests are the owner's own experiments, not a sale waiting on an invoice
   const notice = { auctionId: auction.id, customerId: "merchant", type: "MERCHANT_SETTLE_FAIL", key: final ? "final" : "first" };
   try {
@@ -887,7 +935,7 @@ export async function notifyMerchantSettleFailed({ auction, error, final }) {
 
 // The 4-day window passed with no payment: tell the store what the app did automatically.
 export async function notifyMerchantAutoOffer({ auction, price, strikes, blocked }) {
-  if (!notificationsEnabled()) return;
+  if (!notificationsEnabled() || !emailWanted(auction.shop, "MERCHANT_AUTO_OFFER")) return;
   if (!(await getShopPlan(auction.shop)).emails) return;
   const notice = { auctionId: auction.id, customerId: "merchant", type: "MERCHANT_AUTO_OFFER", key: "1" };
   try {
@@ -921,21 +969,25 @@ export async function notifyMerchantAutoOffer({ auction, price, strikes, blocked
 }
 
 // The buyer's wins were merged into one invoice (seller pressed "Combine").
-export async function notifyCombinedInvoice({ shop, customerId, count, total, url }) {
+export async function notifyCombinedInvoice({ shop, customerId, count, total, url, draftId }) {
   if (!notificationsEnabled()) return;
   const data = await lookup(shop, customerId, "gid://shopify/Product/0");
   useCurrency(data);
   const email = data?.customer?.email;
   if (!email) return;
-  await sendEmail({
-    to: email,
+  const words = {
     subject: `Your ${count} items are on one invoice`,
-    heading: "One invoice for all your wins",
     lines: [
       "Hey there,",
       `We combined your ${count} unpaid wins into one invoice (${money(total)} before shipping and tax), so you only pay shipping once.`,
       "Your earlier separate invoice links no longer work. Please use the button below and pay within 4 days.",
     ],
+  };
+  if (leanEmails(shop) && (await shopifyInvoiceEmail({ shop, customerId, draftId, ...words }))) return;
+  await sendEmail({
+    to: email,
+    ...words,
+    heading: "One invoice for all your wins",
     buttonLabel: "Pay all wins together",
     buttonUrl: url,
     shopName: data?.shop?.name || "the store",
@@ -945,21 +997,25 @@ export async function notifyCombinedInvoice({ shop, customerId, count, total, ur
 }
 
 // A new win was added to the buyer's unpaid COMBINED invoice.
-export async function notifyJoinedInvoice({ shop, customerId, title, count, total, url }) {
+export async function notifyJoinedInvoice({ shop, customerId, title, count, total, url, draftId }) {
   if (!notificationsEnabled()) return;
   const data = await lookup(shop, customerId, "gid://shopify/Product/0");
   useCurrency(data);
   const email = data?.customer?.email;
   if (!email) return;
-  await sendEmail({
-    to: email,
+  const words = {
     subject: `Added to your invoice: ${title}`,
-    heading: "Another win added to your invoice",
     lines: [
       "Hey there,",
       `You won "${title}". We added it to your open invoice, so you pay shipping only once.`,
       `Your invoice now has ${count} items (${money(total)} before shipping and tax). Your 4-day payment window restarted today.`,
     ],
+  };
+  if (leanEmails(shop) && (await shopifyInvoiceEmail({ shop, customerId, draftId, ...words }))) return;
+  await sendEmail({
+    to: email,
+    ...words,
+    heading: "Another win added to your invoice",
     buttonLabel: "Pay all wins together",
     buttonUrl: url,
     shopName: data?.shop?.name || "the store",
@@ -1028,6 +1084,7 @@ async function sendRewardsEmail({ shop, member, build }) {
   const lang = await customerLanguage(shop, member.customerId);
   const { subject, heading, lines } = build({ locale: !lang || lang === "en" ? "en-US" : lang, currency: info.currencyCode });
   await sendEmail({
+    optional: shop,
     to: member.email,
     subject,
     heading,
@@ -1044,6 +1101,7 @@ async function sendRewardsEmail({ shop, member, build }) {
 
 /** A member just reached a new tier. */
 export async function notifyRewardsTier({ shop, member, tier }) {
+  if (!emailWanted(shop, "REWARDS_TIER")) return; // their new level shows in the Rewards panel
   const first = String(member.name || "").split(" ")[0];
   await sendRewardsEmail({
     shop,
@@ -1101,7 +1159,7 @@ export async function notifyStorePrize({ shop, spin }) {
   if (!notificationsEnabled() || !spin?.prizeInfo) return;
   const [info, lang, { wheelT }, { prizeLabel, prizeNote }, { wonInfo }] = await Promise.all([rewardsShop(shop), customerLanguage(shop, spin.customerId), import("./store-wheel-i18n.js"), import("./store-wheel-core.js"), import("./store-wheel.server.js")]);
   const T = wheelT(lang), won = wonInfo(spin), locale = !lang || lang === "en" ? "en-US" : lang, currency = info.currencyCode || "USD", name = info.name || shop;
-  if (spin.email) {
+  if (spin.email && won.code) { // a code is needed later; every other prize was already on their screen
     const what = prizeLabel(won, T, locale, currency), title = T("You won {x}!", { x: what });
     await sendEmail({
       to: spin.email, subject: title, heading: title,

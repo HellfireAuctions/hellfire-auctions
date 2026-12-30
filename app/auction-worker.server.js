@@ -3,7 +3,8 @@ import { formatMoney } from "./currency.server.js";
 import prisma from "./db.server.js";
 import { unauthenticated } from "./shopify.server.js";
 import { isDevelopmentStore, canCreateAuction } from "./plans.server.js";
-import { sendEndingSoonReminders, notifyReserveNotMet, alertOwner, sendWinnerInvoiceFallback, notifyWinner, sendPaymentReminder, notifyMerchantUnpaid, notifyLosers, notifyWatchersStarted, sendWatcherReminders, notifyMerchantTestEnded, emailEncryptedBackup, notifyMerchantEmbedOff, notifyMerchantProductGone, notifyCombinedInvoice, notifyJoinedInvoice, notifyMerchantAutoOffer, notifyMerchantSettleFailed } from "./notifications.server.js";
+import { sendEndingSoonReminders, notifyReserveNotMet, alertOwner, sendWinnerInvoiceFallback, notifyWinner, sendPaymentReminder, notifyMerchantUnpaid, notifyLosers, notifyWatchersStarted, sendWatcherReminders, notifyMerchantTestEnded, emailEncryptedBackup, notifyMerchantEmbedOff, notifyMerchantProductGone, notifyCombinedInvoice, notifyJoinedInvoice, notifyMerchantAutoOffer, notifyMerchantSettleFailed, shopifyInvoiceEmail } from "./notifications.server.js";
+import { leanEmails } from "./email-rules.js";
 import { getShopSettings, recordStrike } from "./settings.server.js";
 import { publish } from "./live-hub.server.js";
 import { selfTestIfDue, selfTestAfterBoot } from "./self-test.server.js";
@@ -148,7 +149,18 @@ async function createAndSendWinnerInvoice(auction, winnerId, opts = {}) {
   if (!auction.winnerNotifiedAt) {
     // Primary: our own email (photo, price, deadline, secure checkout link). Shopify's invoice email
     // is only the backup, so the winner gets exactly one email.
-    const emailed = await notifyWinner({ auction, customerId: winnerId, checkoutUrl, secondChance: Boolean(opts.secondChance) });
+    // Other stores: Shopify sends it (that costs us nothing), and ours is the backup.
+    const winnerWords = async () => {
+      const info = (await adminGraphql(auction.shop, `#graphql
+        query WinnerWords { shop { name currencyCode } }`))?.shop, name = info?.name || "our store";
+      const price = auction.pointsOnly ? winningBidText(auction) : formatMoney(auction.currentBid, info?.currencyCode);
+      const extra = auction.pointsOnly ? ["Your points have been used, so you only pay shipping and any tax."] : [];
+      return opts.secondChance
+        ? { subject: `A second chance to buy "${auction.title}" at ${name}`, lines: [`The original winner didn't complete the purchase, so "${auction.title}" is now offered to you at ${price}.`, ...extra, "Use the secure checkout link below to buy it. Please pay within 4 days."] }
+        : { subject: `You won the auction at ${name}!`, lines: [`Congratulations! You won "${auction.title}" with a winning bid of ${price}.`, ...extra, "Use the secure checkout link below to complete your purchase. Please pay within 4 days. At checkout you can choose from all of the shipping options the store offers."] };
+    };
+    const emailed = (leanEmails(auction.shop) && (await shopifyInvoiceEmail({ shop: auction.shop, customerId: winnerId, draftId: draftOrderId, ...(await winnerWords()) })))
+      || (await notifyWinner({ auction, customerId: winnerId, checkoutUrl, secondChance: Boolean(opts.secondChance) }));
     if (emailed) {
       await prisma.auction.update({
         where: { id: auction.id },
@@ -1055,7 +1067,7 @@ export async function combineWinnerInvoices(shop, customerId, { notifyBuyer = fa
     for (const old of oldDrafts) await deleteDraft(shop, old);
     console.log("[hellfire-auctions] combined invoice created", JSON.stringify({ shop, customerId, items: unpaid.length }));
     if (notifyBuyer) {
-      await notifyCombinedInvoice({ shop, customerId, count: unpaid.length, total, url: draft.invoiceUrl }).catch((error) =>
+      await notifyCombinedInvoice({ shop, customerId, count: unpaid.length, total, url: draft.invoiceUrl, draftId: draft.id }).catch((error) =>
         console.error("[hellfire-auctions] combined invoice email failed:", error?.message || error),
       );
     }
@@ -1110,7 +1122,7 @@ async function tryJoinCombinedInvoice(auction, winnerId) {
         data: { winnerDraftOrderId: draftId, winnerCheckoutUrl: checkoutUrl, winnerNotifiedAt: new Date() },
       });
       console.log("[hellfire-auctions] win joined the buyer's combined invoice", JSON.stringify({ shop, winnerId, items: everything.length }));
-      notifyJoinedInvoice({ shop, customerId: winnerId, title: auction.title, count: everything.length, total, url: checkoutUrl }).catch((error) =>
+      notifyJoinedInvoice({ shop, customerId: winnerId, title: auction.title, count: everything.length, total, url: checkoutUrl, draftId }).catch((error) =>
         console.error("[hellfire-auctions] joined-invoice email failed:", error?.message || error),
       );
       return { draftOrderId: draftId, checkoutUrl };

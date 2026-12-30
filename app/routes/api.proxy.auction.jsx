@@ -6,34 +6,10 @@ import { shopCurrency } from "../currency.server";
 import { notifyOutbid } from "../notifications.server";
 import { onBid, auctionMember, pointsHeld, forgetViews } from "../rewards.server";
 import { auctionAccess, wholePoints } from "../rewards-core";
+import { membersOnlyParts, perksParts, perksText, pointsFreeParts } from "../perks-notice";
 
 const hasPerks = (a) => Boolean(a && (a.pointsOnly || a.minTierRank > 0 || a.earlyHours > 0));
 
-// What the shopper is told about member perks on this auction (members-only, early access, bid in points).
-function perksNotice(auction, member, access, available) {
-  if (!member) return auction.pointsOnly ? "This auction is bid in reward points." : null;
-  const names = member.tiers.map((t) => t.name);
-  const top = names.length - 1;
-  const tierLabel = (i) => (i >= top ? `${names[top]} members` : `${names[i]} members and up`);
-  const parts = [];
-  if (auction.minTierRank > 0) {
-    let s = `${tierLabel(auction.minTierRank)} only.`;
-    if (access?.reason === "members") s += member.signedIn ? ` You're ${names[member.rank] || names[0]} right now.` : " Sign in to bid.";
-    parts.push(s);
-  }
-  if (auction.earlyHours > 0 && access?.reason !== "ended" && new Date() < new Date(auction.startsAt)) {
-    const h = auction.earlyHours;
-    parts.push(access?.early
-      ? `Early access: you can bid now, ${h} hour${h === 1 ? "" : "s"} before everyone else.`
-      : `${tierLabel(Math.max(1, auction.earlyTierRank))} can bid ${h} hour${h === 1 ? "" : "s"} early.`);
-  }
-  if (auction.pointsOnly) {
-    parts.push(member.signedIn
-      ? `Bid with reward points. You have ${Math.max(0, available).toLocaleString("en-US")} points free to bid.`
-      : "Bid with reward points. Sign in to see yours.");
-  }
-  return parts.length ? parts.join(" ") : null;
-}
 import { getShopPlan } from "../plans.server";
 import { getShopSettings } from "../settings.server";
 import { checkBidder } from "../bidder-rules.server";
@@ -142,14 +118,15 @@ export const loader = async ({ request }) => {
   const hasReserve = auction?.reservePrice != null;
 
   // Member perks: members-only, early access, bid in points (looked up only for auctions that use them).
-  let perkMember = null, access = null, notice = null, freePoints = 0;
+  let perkMember = null, access = null, notice = null, noticeParts = [], freePoints = 0;
   if (hasPerks(auction)) {
     perkMember = await memo("perk:" + shop + "|" + (loggedInCustomerId || "-"), 15_000, () => auctionMember(shop, loggedInCustomerId)).catch(() => null);
     access = perkMember ? auctionAccess(auction, perkMember.rank) : null;
     if (auction.pointsOnly && perkMember?.signedIn) {
       freePoints = perkMember.points - (await pointsHeld(shop, loggedInCustomerId, auction.id).catch(() => 0));
     }
-    notice = perksNotice(auction, perkMember, access, freePoints);
+    noticeParts = perksParts({ auction, member: perkMember, access, available: freePoints });
+    notice = perksText(noticeParts);
   }
   const shownState = auction ? (access?.early ? "LIVE" : auctionState(auction)) : null;
   const ceilIf = (v) => (auction?.pointsOnly ? wholePoints(v) : v);
@@ -187,6 +164,7 @@ export const loader = async ({ request }) => {
             hasBids: publicBids.length > 0,
           })),
           pointsOnly: Boolean(auction.pointsOnly),
+          noticeParts,
           notice,
           membersOnly: access?.reason === "members",
           myMaximumBid: myBid ? Number(myBid.maxBid) : null,
@@ -335,10 +313,9 @@ export const action = async ({ request }) => {
     const member = await auctionMember(shop, customerId).catch(() => null);
     if (member) {
       const access = auctionAccess(auction, member.rank, now);
-      const names = member.tiers.map((t) => t.name);
       if (access.reason === "members") {
-        const need = names[Math.min(auction.minTierRank, names.length - 1)];
-        return Response.json({ error: `This auction is for ${need} members${auction.minTierRank < names.length - 1 ? " and up" : ""}. You're ${names[member.rank] || names[0]} right now.` }, { status: 403 });
+        const parts = membersOnlyParts({ auction, member });
+        return Response.json({ error: perksText(parts), parts }, { status: 403 });
       }
       early = access.early;
     } else if (auction.pointsOnly) {
@@ -349,7 +326,8 @@ export const action = async ({ request }) => {
       if (amount < 1) return Response.json({ error: "Enter a bid in whole points." }, { status: 400 });
       const free = (member?.points || 0) - (await pointsHeld(shop, customerId, auction.id));
       if (amount > free) {
-        return Response.json({ error: `You have ${Math.max(0, free).toLocaleString("en-US")} points free to bid. Your maximum bid can't be more than that.` }, { status: 409 });
+        const parts = pointsFreeParts(free);
+        return Response.json({ error: perksText(parts), parts }, { status: 409 });
       }
     }
   }

@@ -7,7 +7,7 @@ export function drawPlayer(canvas, first = {}) {
   const ctx = canvas.getContext("2d");
   const calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   let o = { game: "WHEEL", names: [], me: -1, order: null, winners: 1, seed: 1, startsAt: 0, timing: null, clock: () => Date.now(), words: {}, onPhase: null };
-  let W = 0, H = 0, dpr = 1, raf = 0, dead = false, told = "", face = null, sound = null, kick = 0, lastSlice = -1, lastBeep = "", sprites = {}, racers = null, shown = true;
+  let W = 0, H = 0, dpr = 1, raf = 0, dead = false, told = "", face = null, sound = null, kick = 0, lastSlice = -1, heard = new Set(), sprites = {}, racers = null, shown = true;
   const font = (px, weight = 800) => `${weight} ${px}px system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif`;
   const word = (k, en) => o.words[k] || en;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -23,7 +23,7 @@ export function drawPlayer(canvas, first = {}) {
     g.gain.setValueAtTime(level, t); g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
     a.connect(g).connect(sound.destination); a.start(t); a.stop(t + ms / 1000);
   }
-  const once = (key, fn) => { if (lastBeep !== key) { lastBeep = key; fn(); } };
+  const once = (key, fn) => { if (!heard.has(key)) { heard.add(key); fn(); } }; // each sound plays one time in a game
   const cheer = () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 260, 0.07), i * 110));
 
   // ---------- the wheel ----------
@@ -202,7 +202,7 @@ export function drawPlayer(canvas, first = {}) {
     board(back, racing && t < run + 400);
     if (!o.order) pill(W / 2, H - bank * 0.4, o.names.length ? word("inIt", "{n} in the draw").replace("{n}", o.names.length.toLocaleString()) : word("first", "Be the first to enter"), "#fff", 16, W - 20);
     if (racing) {
-      once("go", () => beep(440, 420, 0.08, "sawtooth", 880));
+      once("go", () => beep(784, 320, 0.07));
       if (t >= run) {
         once("home", cheer); confetti(t - run, o.seed);
         const wait = o.winners > 1 ? 3000 : 1300;
@@ -325,7 +325,7 @@ export function drawPlayer(canvas, first = {}) {
   function update(next) {
     const game = o.game;
     o = { ...o, ...next, words: { ...o.words, ...(next.words || {}) } };
-    if (next.startsAt || next.order) { lastBeep = ""; lastSlice = -1; }
+    if (next.startsAt || next.order) { heard = new Set(); lastSlice = -1; }
     if (game !== o.game || next.names) face = null;
     if (game !== o.game || !W) size();
     told = next.order !== undefined ? "" : told;

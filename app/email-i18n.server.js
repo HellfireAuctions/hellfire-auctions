@@ -3,6 +3,8 @@
 // doesn't match is sent unchanged in English, so a new email can never break because of translation.
 // The dictionaries below are generated from the catalogs in i18n/ by scripts/apply-i18n.cjs; do not edit them by hand.
 
+import { REWARDS_EMAILS } from "./rewards-i18n.js";
+
 /*I18N:emails*/export const DICT = {
   "es": {
     "You've been outbid on {title}": "Te han superado en {title}",
@@ -335,6 +337,8 @@
     "Your invoice now has {n} items ({money} before shipping and tax). Your 4-day payment window restarted today.": "Je factuur bevat nu {n} artikelen ({money} vóór verzending en belasting). Je betaaltermijn van 4 dagen is vandaag opnieuw begonnen."
   }
 };/*END*/
+
+for (const [lang, words] of Object.entries(REWARDS_EMAILS)) Object.assign(DICT[lang], words);
 
 export const LANGS = Object.keys(DICT);
 

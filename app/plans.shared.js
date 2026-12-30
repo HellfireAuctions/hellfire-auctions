@@ -15,6 +15,7 @@ export const PLANS = {
     hotBadge: false,
     insights: false,
     autoExtend: false,
+    rewards: false, // the Rewards program comes with every paid plan
   },
   BLAZE: {
     key: "BLAZE",
@@ -26,6 +27,7 @@ export const PLANS = {
     hotBadge: false,
     insights: false,
     autoExtend: false,
+    rewards: true,
   },
   INFERNO: {
     key: "INFERNO",
@@ -37,6 +39,7 @@ export const PLANS = {
     hotBadge: true,
     insights: true,
     autoExtend: true,
+    rewards: true,
   },
 };
 

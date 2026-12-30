@@ -279,6 +279,7 @@ model RewardsProgram {
   expiryMonths    Int      @default(12) // 0 = never
   tiers           Json?    // [{name, minPoints, multiplier, perk}]
   look            Json?    // owner's overrides of the look read from the theme
+  pausedAt        DateTime? // since when nobody can earn or spend (turned off, or the store left the paid plans)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 }

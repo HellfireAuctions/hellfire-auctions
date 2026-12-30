@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { getProgram, saveProgram, manualAdjust, ownerSetBirthday } from "../rewards.server";
-import { normalizeTiers, tierFor, spendCalculator, tierProgress, normalizeEvent } from "../rewards-core";
+import { getProgram, saveProgram, manualAdjust, ownerSetBirthday, rewardsPaid, shortMoney, syncRewardsPause } from "../rewards.server";
+import { formatMoney, shopCurrency } from "../currency.server";
+import { normalizeTiers, tierFor, spendCalculator, tierProgress, normalizeEvent, startingProgram, moneyScale, REFERRAL_MIN_ORDER } from "../rewards-core";
 import { getWheel, recentSpins, saveWheel, wheelShop, WHEEL_SCOPES } from "../wheel.server";
 import { PRIZES, prizeOf, slices } from "../wheel-core";
 import { buyStreakShop, getBuyStreak, recentBuyStreaks, saveBuyStreak } from "../buy-streak.server";
@@ -26,17 +27,28 @@ function missing(granted, wanted = REWARDS_SCOPES) {
   return wanted.filter((s) => !have.has(s) && !(s.startsWith("read_") && have.has("write_" + s.slice(5))));
 }
 
+/** The store's saved numbers, or a new store's starting numbers in its own money. */
+async function programFor(shop, currency) {
+  const program = await getProgram(shop);
+  return program.exists ? program : { ...program, ...startingProgram(currency) };
+}
+
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
   if (!rewardsAllowed(shop)) throw new Response("Not found", { status: 404 });
+  const currency = await shopCurrency(shop);
+  // Rewards comes with the paid plans. A store that went back to the free plan sees that everyone's points are kept.
+  if (!(await rewardsPaid(shop))) return { locked: true, memberCount: await prisma.rewardsMember.count({ where: { shop } }) };
   const [program, granted, members] = await Promise.all([
-    getProgram(shop),
+    programFor(shop, currency),
     grantedScopes(admin).catch(() => []),
     prisma.rewardsMember.findMany({ where: { shop }, orderBy: { lifetimeSpend: "desc" }, take: 10,
       select: { name: true, email: true, points: true, lifetimePoints: true, lifetimeSpend: true, tierBonus: true, tier: true } }),
   ]);
   const memberCount = await prisma.rewardsMember.count({ where: { shop } });
+  // Paid again but still marked as paused (the plan changed some other way): start it properly.
+  if (program.enabled && program.pausedAt) await syncRewardsPause(shop).catch((e) => console.error("[REWARDS] resume", e?.message || e));
   // Dollars cashed in, as they were at the time (older entries without a saved amount use the current rate).
   const redeems = await prisma.rewardsLedger.findMany({ where: { shop, kind: "redeem" }, select: { delta: true, amount: true } }).catch(() => []);
   const redeemedDollars = Math.floor(redeems.reduce((s, r) => s + (r.amount ?? Math.abs(r.delta) / program.pointsPerCredit), 0));
@@ -57,7 +69,9 @@ export const loader = async ({ request }) => {
         return { ...rule, recent: rows.map((r) => ({ id: r.id, name: who[r.customerId] || "Customer", customer: r.customerId.split("/").pop(), day: r.orderId, amount: r.amount, byHand: /by hand/.test(r.note || "") })) };
       }).catch((e) => { console.error("[BUY STREAK] settings", e?.message || e); return null; })
     : null;
+  const minReferral = REFERRAL_MIN_ORDER * moneyScale(currency);
   return {
+    currency, words: { one: shortMoney(1, currency), five: shortMoney(5, currency), sign: shortMoney(1, currency).replace(/[\d\s]/g, ""), minReferral: shortMoney(minReferral, currency) },
     buy, wheel, shop, program, missing: missing(granted), members: shown, memberCount, scopes: REWARDS_SCOPES,
     redeemedDollars,
     // The Hellfire Club (the owner's own Cash App sales) sends its paid orders to one store's rewards.
@@ -73,7 +87,9 @@ export const action = async ({ request }) => {
   if (!rewardsAllowed(shop)) throw new Response("Not found", { status: 404 });
   const form = await request.formData();
   const intent = String(form.get("intent") || "");
-  const program = await getProgram(shop);
+  if (!(await rewardsPaid(shop))) return { error: "Rewards is part of the Blaze and Inferno plans." };
+  const currency = await shopCurrency(shop);
+  const program = await programFor(shop, currency);
 
   if (intent === "enable") {
     const need = missing(await grantedScopes(admin));
@@ -81,12 +97,14 @@ export const action = async ({ request }) => {
     const hooked = await subscribeRewards(admin);
     if (!hooked.ok) return { error: "Couldn't connect to your orders: " + hooked.errors.join("; ") };
     await saveProgram(shop, { ...program, enabled: true });
+    await syncRewardsPause(shop);
     return { message: "Rewards are on. Customers earn points on every paid order from now on." };
   }
 
   if (intent === "disable") {
     await unsubscribeRewards(admin).catch(() => {});
     await saveProgram(shop, { ...program, enabled: false });
+    await syncRewardsPause(shop);
     return { message: "Rewards are off. Customers keep the points they have; nothing new is earned until you turn it back on." };
   }
 
@@ -96,7 +114,7 @@ export const action = async ({ request }) => {
     });
     if (!r.ok) return { error: r.error };
     const parts = [];
-    if (r.spent) parts.push(`recorded a $${r.spent.toFixed(2)} purchase (+${r.earned.toLocaleString()} points)`);
+    if (r.spent) parts.push(`recorded a ${formatMoney(r.spent, currency)} purchase (+${r.earned.toLocaleString()} points)`);
     if (r.added) parts.push(`${r.added > 0 ? "added" : "removed"} ${Math.abs(r.added).toLocaleString()} points`);
     return { message: `Done: ${parts.join(" and ")} for ${r.who}. New balance: ${r.balance.toLocaleString()} points.` };
   }
@@ -258,8 +276,39 @@ function WheelSection({ wheel, shop, busy, rewardsOn }) {
   );
 }
 
-export default function Rewards() {
-  const { buy, wheel, shop, program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop, clubCancel } = useLoaderData();
+/** The free plan: what Rewards is, where to get it, and (for a store that had it) that nobody's points are lost. */
+function Locked({ memberCount }) {
+  return (
+    <s-page heading="Rewards">
+      <s-section heading="Rewards comes with Blaze and Inferno">
+        <div style={{ display: "grid", gap: 12 }}>
+          {memberCount ? (
+            <s-paragraph>
+              <strong>Rewards is paused.</strong> The points of your {memberCount} member{memberCount === 1 ? "" : "s"} are saved, and none of them expire while it's paused.
+              Everything comes back when you move to a paid plan.
+            </s-paragraph>
+          ) : null}
+          <s-paragraph>
+            Customers earn points on every paid order (shop items and auction wins), get bonuses for winning and for
+            bidding every week, and turn points into real store credit. It takes on your theme's look automatically.
+          </s-paragraph>
+          <s-paragraph>Blaze is $10 a month. New paid plans start with a 7-day free trial.</s-paragraph>
+          <div><s-button variant="primary" href="/app/plans">See plans</s-button></div>
+        </div>
+      </s-section>
+    </s-page>
+  );
+}
+
+export default function RewardsRoute() {
+  const data = useLoaderData();
+  return data.locked ? <Locked memberCount={data.memberCount} /> : <Rewards />;
+}
+
+function Rewards() {
+  const { currency, words, buy, wheel, shop, program, missing: need, members, memberCount, redeemedDollars, scopes, clubShop, clubCancel } = useLoaderData();
+  const cash = (v) => new Intl.NumberFormat("en-US", { style: "currency", currency, currencyDisplay: "narrowSymbol" }).format(Number(v || 0));
+  const amount = (v) => new Intl.NumberFormat("en-US", { style: "currency", currency, currencyDisplay: "narrowSymbol", minimumFractionDigits: 0 }).format(Number(v || 0));
   const [cancelAsk, setCancelAsk] = useState(null);
   async function allowClubCancel() {
     setCancelAsk("asking");
@@ -388,7 +437,7 @@ export default function Rewards() {
         {program.enabled ? (
           <div style={{ display: "grid", gap: 10 }}>
             <s-paragraph>
-              {memberCount} customer{memberCount === 1 ? "" : "s"} earning points · ${redeemedDollars} store credit cashed in so far.
+              {memberCount} customer{memberCount === 1 ? "" : "s"} earning points · {amount(redeemedDollars)} store credit cashed in so far.
             </s-paragraph>
             <Form method="post">
               <input type="hidden" name="intent" value="disable" />
@@ -420,8 +469,8 @@ export default function Rewards() {
         <Form method="post" style={{ display: "grid", gap: 14, maxWidth: 720 }}>
           <input type="hidden" name="intent" value="save" />
           <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
-            <s-number-field label="Points per $1 spent" name="pointsPerDollar" min="0" max="100" value={String(program.pointsPerDollar)} />
-            <s-number-field label="Points for $1 of store credit" name="pointsPerCredit" min="1" value={String(program.pointsPerCredit)} details="100 means 100 points = $1 (500 points = $5)" />
+            <s-number-field label={`Points per ${words.one} spent`} name="pointsPerDollar" min="0" max="100" value={String(program.pointsPerDollar)} />
+            <s-number-field label={`Points for ${words.one} of store credit`} name="pointsPerCredit" min="1" value={String(program.pointsPerCredit)} details={`100 means 100 points = ${words.one} (500 points = ${words.five})`} />
             <s-number-field label="Auction win bonus (paid when the win is paid for)" name="winBonus" min="0" value={String(program.winBonus)} />
             <s-number-field label="Weekly bid streak bonus" name="streakBonus" min="0" value={String(program.streakBonus)} />
             <s-number-field label="Weeks in a row for the streak" name="streakWeeks" min="2" max="52" value={String(program.streakWeeks)} />
@@ -429,7 +478,7 @@ export default function Rewards() {
             <s-number-field label="Welcome bonus (once per customer)" name="signupBonus" min="0" value={String(program.signupBonus)} />
             <s-number-field label="Birthday bonus (once a year)" name="birthdayBonus" min="0" value={String(program.birthdayBonus)} details="Customers save their birthday in the Rewards panel" />
             <s-number-field label="Referral: points for the member who shared" name="referralBonus" min="0" value={String(program.referralBonus)} details="Paid when the friend's first order is paid" />
-            <s-number-field label="Referral: points for the friend" name="friendBonus" min="0" value={String(program.friendBonus)} details="On their first order ($10 or more)" />
+            <s-number-field label="Referral: points for the friend" name="friendBonus" min="0" value={String(program.friendBonus)} details={`On their first order (${words.minReferral} or more)`} />
             <s-number-field label="Share on social media (once a day)" name="shareBonus" min="0" value={String(program.shareBonus)} details="Facebook, Instagram, TikTok, texts. 0 turns it off" />
             {clubShop ? (
               <s-select label="Hellfire Club orders earn" name="clubMultiplier" value={String(program.clubMultiplier || 2)} details="Points on Hellfire Club orders once you mark them paid (on top of tier boosts). The money counts toward tiers like a store order; the extra points don't.">
@@ -471,10 +520,10 @@ export default function Rewards() {
                 {i === 0 ? (
                   <>
                     <input type="hidden" name={`tier${r.key}Min`} value="0" />
-                    <s-number-field label="Starts at ($ spent)" value="0" disabled details="Everyone starts here" />
+                    <s-number-field label={`Starts at (${words.sign} spent)`} value="0" disabled details="Everyone starts here" />
                   </>
                 ) : (
-                  <s-number-field label="Starts at ($ spent)" name={`tier${r.key}Min`} min="1" prefix="$" value={String(r.minSpend ?? "")} />
+                  <s-number-field label={`Starts at (${words.sign} spent)`} name={`tier${r.key}Min`} min="1" prefix={words.sign} value={String(r.minSpend ?? "")} />
                 )}
                 <s-number-field label="Points multiplier" name={`tier${r.key}Mult`} min="0.1" max="5" step="0.05" value={String(r.multiplier ?? 1)} details="1.5 = 50% more points" />
               </div>
@@ -541,7 +590,7 @@ export default function Rewards() {
           <s-email-field label="Customer's email" name="email" required />
           <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
             <s-number-field label="Points to add (or remove)" name="points" step="1" details="Giveaways and fixes. Doesn't change their tier" />
-            <s-number-field label="Off-site purchase ($)" name="purchase" min="0" step="0.01" prefix="$" details="Earns points at their tier's rate and counts toward their tier" />
+            <s-number-field label={`Off-site purchase (${words.sign})`} name="purchase" min="0" step="0.01" prefix={words.sign} details="Earns points at their tier's rate and counts toward their tier" />
           </div>
           <s-text-field label="Note the customer sees" name="note" maxLength="80" placeholder="e.g. Instagram giveaway winner" />
           <div><s-button type="submit" variant="primary" disabled={busy}>Save</s-button></div>
@@ -574,13 +623,13 @@ export default function Rewards() {
         </s-paragraph>
         <div style={{ display: "grid", gap: 12, maxWidth: 720 }}>
           <div style={{ maxWidth: 260 }}>
-            <s-number-field label="If a customer spends ($)" min="0" prefix="$" value={String(calcSpend)}
+            <s-number-field label={`If a customer spends (${words.sign})`} min="0" prefix={words.sign} value={String(calcSpend)}
               onInput={(e) => setCalcSpend(e.target.value)} onChange={(e) => setCalcSpend(e.target.value)} />
           </div>
           <div style={box}>
             <s-paragraph>
               They reach <strong>{calc.tier.name}</strong>, earn <strong>{calc.points.toLocaleString()} points</strong>, worth{" "}
-              <strong>${calc.value.toFixed(2)}</strong> in store credit ({calc.spend > 0 ? ((calc.value / calc.spend) * 100).toFixed(2) : "0.00"}% back).
+              <strong>{cash(calc.value)}</strong> in store credit ({calc.spend > 0 ? ((calc.value / calc.spend) * 100).toFixed(2) : "0.00"}% back).
             </s-paragraph>
           </div>
           <ol style={{ margin: 0, paddingLeft: 22, display: "grid", gap: 8, fontSize: 14 }}>
@@ -589,9 +638,9 @@ export default function Rewards() {
               const back = (p) => ((p.pointsPerDollar * t.multiplier * 100) / p.pointsPerCredit).toFixed(2).replace(/\.?0+$/, "");
               return (
                 <li key={t.name}>
-                  <strong>{t.name}</strong>: {i === 0 ? "where everyone starts" : `reached after $${t.minSpend.toLocaleString()} spent`}.
+                  <strong>{t.name}</strong>: {i === 0 ? "where everyone starts" : `reached after ${amount(t.minSpend)} spent`}.
                   {" "}Earns {back(program)}% back.
-                  {i > 0 ? ` By then a customer has collected about ${at.points.toLocaleString()} points ($${at.value.toFixed(2)}) along the way. Points never pay for a tier.` : ""}
+                  {i > 0 ? ` By then a customer has collected about ${at.points.toLocaleString()} points (${cash(at.value)}) along the way. Points never pay for a tier.` : ""}
                 </li>
               );
             })}
@@ -618,7 +667,7 @@ export default function Rewards() {
                 <tr key={i}>
                   <td style={{ padding: "8px 6px" }}>{m.name || m.email || "Customer"}</td>
                   <td style={{ padding: "8px 6px" }}>{m.tier}</td>
-                  <td style={{ padding: "8px 6px" }}>${Number(m.lifetimeSpend || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                  <td style={{ padding: "8px 6px" }}>{amount(m.lifetimeSpend)}</td>
                   <td style={{ padding: "8px 6px" }}>{m.points.toLocaleString()}</td>
                   <td style={{ padding: "8px 6px" }}>{m.lifetimePoints.toLocaleString()}</td>
                 </tr>))}</tbody>

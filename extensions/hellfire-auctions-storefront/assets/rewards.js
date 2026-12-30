@@ -12,7 +12,10 @@
   var cfg = {};
   try { cfg = JSON.parse(cfgEl.textContent || "{}"); } catch (e) { return; }
   var ENDPOINT = cfg.endpoint || "/apps/hellfire-auctions/rewards";
-  var OFF_KEY = "hf_rewards_off", VIEW_KEY = "hf_rewards_view_" + (cfg.customer || "guest");
+  var OFF_KEY = "hf_rewards_off", LANG = String(cfg.locale || "").slice(0, 2).toLowerCase(),
+    VIEW_KEY = "hf_rewards_view_" + (cfg.customer || "guest") + (LANG && LANG !== "en" ? "_" + LANG : "");
+  // The app answers with the words for this language (nothing extra in English).
+  var ASK = ENDPOINT + (LANG && LANG !== "en" ? (ENDPOINT.indexOf("?") < 0 ? "?" : "&") + "lang=" + encodeURIComponent(LANG) : "");
 
   function store(kind) { try { return window[kind]; } catch (e) { return null; } }
   var local = store("localStorage"), session = store("sessionStorage");
@@ -124,6 +127,18 @@
     try { return new Intl.NumberFormat(cfg.locale || undefined, { style: "currency", currency: cfg.currency || "USD" }).format(v); }
     catch (e) { return "$" + Number(v).toFixed(2); }
   }
+  // Whole amounts without the cents: "$5", "5 €"
+  function cash(v) {
+    if (Number(v) % 1) return money(v);
+    try { return new Intl.NumberFormat(cfg.locale || undefined, { style: "currency", currency: cfg.currency || "USD", minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(v); }
+    catch (e) { return money(v).replace(/\.00$/, ""); }
+  }
+  // Words: English is written here; other languages come with the answer. T("{n} points", { n: 5 })
+  function T(s, v) {
+    var w = (data && data.words && data.words[s]) || s;
+    return v ? w.replace(/\{(\w+)\}/g, function (m, k) { return v[k] == null ? m : v[k]; }) : w;
+  }
+  function label() { return cfg.label || T("Rewards"); }
   function n(v) { try { return Number(v).toLocaleString(cfg.locale || undefined); } catch (e) { return String(v); } }
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 
@@ -131,7 +146,7 @@
   var view = get(session, VIEW_KEY);
   function load(force) {
     if (!force && view && Date.now() - view.t < 5 * 60 * 1000) return Promise.resolve(view.data);
-    return fetch(ENDPOINT, { credentials: "same-origin", headers: { Accept: "application/json" } })
+    return fetch(ASK, { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (!d) return null;
@@ -232,72 +247,73 @@
       try { return new Date(iso).toLocaleString(cfg.locale || undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
       catch (x) { return new Date(iso).toLocaleString(); }
     };
-    return e.live ? n(e.multiplier) + "x points: " + e.name + " · ends " + when(e.end)
-      : "Coming up: " + n(e.multiplier) + "x points, " + e.name + " · starts " + when(e.start);
+    return e.live ? T("{n}x points: {x} · ends {y}", { n: n(e.multiplier), x: e.name, y: when(e.end) })
+      : T("Coming up: {n}x points, {x} · starts {y}", { n: n(e.multiplier), x: e.name, y: when(e.start) });
   }
-  function rate(d) { return d.pointsPerCredit ? n(d.pointsPerCredit) + " points = " + money(1).replace(/\.00$/, "") : ""; }
+  function rate(d) { return d.pointsPerCredit ? " (" + T("{n} points = {x}", { n: n(d.pointsPerCredit), x: cash(1) }) + ")" : ""; }
 
   function progress(d) {
     var t = d.tier, nx = d.next;
     var lo = t.minSpend != null ? t.minSpend : t.minPoints, hi = nx ? (nx.minSpend != null ? nx.minSpend : nx.minPoints) : 0;
     var pct = nx ? Math.max(4, Math.min(100, 100 - (d.toNext / Math.max(1, hi - lo)) * 100)) : 100;
-    return '<div style="display:flex;flex-direction:column;gap:8px"><div class="row"><span><b>' + esc(t.name) + '</b> <span class="muted">tier</span></span><span class="muted">' +
-      (nx ? n(d.toNextPoints) + " points to <b>" + esc(nx.name) + "</b>" : "You're at the top tier") + "</span></div>" +
-      '<div class="bar" role="progressbar" aria-label="Progress to the next tier" aria-valuenow="' + Math.round(pct) + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + pct + '%"></i></div>' +
+    return '<div style="display:flex;flex-direction:column;gap:8px"><div class="row"><span><b>' + esc(t.name) + '</b> <span class="muted">' + T("tier") + '</span></span><span class="muted">' +
+      (nx ? T("{n} points to {x}", { n: n(d.toNextPoints), x: "<b>" + esc(nx.name) + "</b>" }) : T("You're at the top tier")) + "</span></div>" +
+      '<div class="bar" role="progressbar" aria-label="' + esc(T("Progress to the next tier")) + '" aria-valuenow="' + Math.round(pct) + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + pct + '%"></i></div>' +
       (t.perk ? '<div class="muted">' + esc(t.perk) + "</div>" : "") + "</div>";
   }
 
   function hero(d, page) {
-    var h = '<div class="hero"><div class="eyebrow">' + (d.signedIn ? "Your rewards" : esc(cfg.label || "Rewards")) + "</div>";
+    var h = '<div class="hero"><div class="eyebrow">' + (d.signedIn ? T("Your rewards") : esc(label())) + "</div>";
     if (d.event) h += '<div><span class="chip">★ ' + esc(eventLine(d.event)) + "</span></div>";
     if (!d.signedIn) {
-      return h + '<p class="h num">Earn points on every order</p><div class="muted" style="font-size:15px">Turn them into store credit' +
-        (d.pointsPerCredit ? " (" + rate(d) + ")" : "") + ". Win auctions for bonus points.</div>" +
-        '<a class="go" href="/account/login" style="' + (page ? "width:auto;align-self:flex-start" : "") + '">Sign in or create an account</a></div>';
+      return h + '<p class="h num">' + T("Earn points on every order") + '</p><div class="muted" style="font-size:15px">' +
+        T("Turn them into store credit{rate}. Win auctions for bonus points.", { rate: rate(d) }) + "</div>" +
+        '<a class="go" href="/account/login" style="' + (page ? "width:auto;align-self:flex-start" : "") + '">' + T("Sign in or create an account") + "</a></div>";
     }
+    var have = '<span class="acc">' + T("{n} points", { n: n(d.points) }) + "</span>", worth = { x: "<b>" + esc(money(d.value)) + "</b>", rate: rate(d) };
     h += '<p class="h num">' + (page
-      ? (d.firstName ? "Hey " + esc(d.firstName) + ", you have " : "You have ") + '<span class="acc">' + n(d.points) + " points</span>"
-      : n(d.points) + " <small>points</small>") + "</p>" +
-      '<div class="muted" style="font-size:' + (page ? 16 : 14) + 'px">Worth <b>' + esc(money(d.value)) + "</b> in store credit" +
-      (d.pointsPerCredit ? " (" + rate(d) + ")" : "") + (page ? ". Use it on anything in the shop or an auction you win." : "") + "</div>";
-    if (d.held > 0) h += '<div class="muted">' + n(d.held) + " points are held for points auctions you're winning.</div>";
+      ? (d.firstName ? T("Hey {x}, you have {n}", { x: esc(d.firstName), n: have }) : T("You have {n}", { n: have }))
+      : n(d.points) + " <small>" + T("points") + "</small>") + "</p>" +
+      '<div class="muted" style="font-size:' + (page ? 16 : 14) + 'px">' +
+      (page ? T("Worth {x} in store credit{rate}. Use it on anything in the shop or an auction you win.", worth) : T("Worth {x} in store credit{rate}", worth)) + "</div>";
+    if (d.held > 0) h += '<div class="muted">' + T("{n} points are held for points auctions you're winning.", { n: n(d.held) }) + "</div>";
     h += progress(d);
-    if (page) h += '<div class="btns"><button class="go" data-act="goto" data-to="cash">Turn points into credit</button><button class="go ghost" data-act="goto" data-to="earn">See how to earn</button></div>';
+    if (page) h += '<div class="btns"><button class="go" data-act="goto" data-to="cash">' + T("Turn points into credit") + '</button><button class="go ghost" data-act="goto" data-to="earn">' + T("See how to earn") + "</button></div>";
     return h + "</div>";
   }
 
   // Buy something 5 days in a row, get $5 back
   function buyCard(d) {
     var b = d.buy; if (!b) return "";
-    var cash = money(b.credit).replace(/\.00$/, ""), min = money(b.min).replace(/\.00$/, ""), c = d.signedIn ? b.count : 0, left = b.days - c, cells = "", say;
+    var back = cash(b.credit), min = cash(b.min), c = d.signedIn ? b.count : 0, left = b.days - c, cells = "", say;
     for (var i = 0; i < b.days; i++) cells += '<div class="wk' + (i < c || (d.signedIn && b.earned) ? " on" : "") + '">Day ' + (i + 1) + "</div>";
     if (!d.signedIn) say = "Sign in to see your days.";
-    else if (b.earned) say = "You earned your " + cash + " this month. You can earn it again next month.";
+    else if (b.earned) say = "You earned your " + back + " this month. You can earn it again next month.";
     else if (!c) say = "Buy something today to start.";
-    else if (b.doneToday) say = "Today counts! " + left + (left === 1 ? " more day" : " more days") + " in a row for " + cash + ". Come back tomorrow.";
+    else if (b.doneToday) say = "Today counts! " + left + (left === 1 ? " more day" : " more days") + " in a row for " + back + ". Come back tomorrow.";
     else say = "Don't lose it: spend " + min + " or more today to make day " + (c + 1) + ".";
-    return '<div class="card sec"><p class="h st" style="margin:0">Buy ' + b.days + " days in a row, get " + '<span class="acc">' + cash + '</span></p><div class="muted" style="font-size:14px">Spend ' + min + " or more each day. " + cash +
+    return '<div class="card sec"><p class="h st" style="margin:0">Buy ' + b.days + " days in a row, get " + '<span class="acc">' + back + '</span></p><div class="muted" style="font-size:14px">Spend ' + min + " or more each day. " + back +
       ' in store credit goes on your account automatically.</div><div class="weeks" style="--n:' + b.days + '">' + cells + '</div><div style="font-size:14px;font-weight:600">' + say + "</div></div>";
   }
 
   function streakCard(d) {
     if (!d.earn.streak || !d.signedIn) return "";
     var g = Math.max(1, Math.min(8, d.streak.goal || 4)), w = Math.min(g, d.streak.weeks || 0), cells = "";
-    for (var i = 0; i < g; i++) cells += '<div class="wk' + (i < w ? " on" : "") + '">Wk ' + (i + 1) + "</div>";
-    return '<div class="card sec"><p class="h st">Auction streak</p><div class="muted" style="font-size:14px">Bid ' + g + " weeks in a row for " +
-      '<b class="acc">+' + n(d.earn.streak) + ' bonus points</b>.</div><div class="weeks" style="--n:' + g + '">' + cells + "</div></div>";
+    for (var i = 0; i < g; i++) cells += '<div class="wk' + (i < w ? " on" : "") + '">' + T("Wk {n}", { n: i + 1 }) + "</div>";
+    return '<div class="card sec"><p class="h st">' + T("Auction streak") + '</p><div class="muted" style="font-size:14px">' +
+      T("Bid {g} weeks in a row for {x}.", { g: g, x: '<b class="acc">' + T("+{n} bonus points", { n: n(d.earn.streak) }) + "</b>" }) + '</div><div class="weeks" style="--n:' + g + '">' + cells + "</div></div>";
   }
 
   function earnCards(d) {
     var e = d.earn, out = [], g = d.streak.goal;
-    if (e.perDollar) out.push([n(e.perDollar) + " pt / " + money(1).replace(/\.00$/, ""), "Any order", "Shop or auction, every dollar counts."]);
-    if (e.signup) out.push(["+" + n(e.signup), "Join", "Just for creating an account."]);
-    if (e.win) out.push(["+" + n(e.win), "Win an auction", "On top of the points for paying."]);
-    if (d.buy) out.push([money(d.buy.credit).replace(/\.00$/, ""), "Buy " + d.buy.days + " days in a row", "Spend " + money(d.buy.min).replace(/\.00$/, "") + " or more each day. Store credit."]);
-    if (e.streak) out.push(["+" + n(e.streak), g + "-week bid streak", "Bid " + g + " weeks in a row."]);
-    if (e.referral) out.push(["+" + n(e.referral), "Refer a friend", "When their first order is paid."]);
-    if (e.birthday) out.push(["+" + n(e.birthday), "Your birthday", "Every year, in your birthday month."]);
-    if (e.share) out.push(["+" + n(e.share), "Share us", "Once a day."]);
+    if (e.perDollar) out.push([T("{n} pt / {x}", { n: n(e.perDollar), x: cash(1) }), T("Any order"), T("Shop or auction, every dollar counts.")]);
+    if (e.signup) out.push(["+" + n(e.signup), T("Join"), T("Just for creating an account.")]);
+    if (e.win) out.push(["+" + n(e.win), T("Win an auction"), T("On top of the points for paying.")]);
+    if (d.buy) out.push([cash(d.buy.credit), "Buy " + d.buy.days + " days in a row", "Spend " + cash(d.buy.min) + " or more each day. Store credit."]);
+    if (e.streak) out.push(["+" + n(e.streak), T("{g}-week bid streak", { g: g }), T("Bid {g} weeks in a row.", { g: g })]);
+    if (e.referral) out.push(["+" + n(e.referral), T("Refer a friend"), T("When their first order is paid.")]);
+    if (e.birthday) out.push(["+" + n(e.birthday), T("Your birthday"), T("Every year, in your birthday month.")]);
+    if (e.share) out.push(["+" + n(e.share), T("Share us"), T("Once a day.")]);
     return '<div class="earn">' + out.map(function (x) {
       return '<div class="ec"><b>' + esc(x[0]) + "</b><span>" + esc(x[1]) + '</span><div class="muted">' + esc(x[2]) + "</div></div>";
     }).join("") + "</div>";
@@ -307,10 +323,10 @@
     if (!d.signedIn || !d.options || !d.options.length) return "";
     var ops = d.options.slice(0, 4), best = -1;
     ops.forEach(function (op, i) { if (op.affordable) best = i; });
-    return '<div class="sec" id="hf-cash"><p class="h st">Cash in points</p><div class="grid">' + ops.map(function (op, i) {
+    return '<div class="sec" id="hf-cash"><p class="h st">' + T("Cash in points") + '</p><div class="grid">' + ops.map(function (op, i) {
       return '<button class="opt' + (i === best ? " best" : "") + '" data-act="redeem" data-d="' + op.dollars + '"' + (op.affordable ? "" : " disabled") + "><b>" +
-        esc(money(op.dollars).replace(/\.00$/, "")) + "</b>" + n(op.cost) + " points" + (op.affordable ? "" : " · " + n(op.short) + " to go") + "</button>";
-    }).join("") + '</div><div class="muted" style="margin-top:8px">Credit lands in your account right away and comes off at checkout.</div>' +
+        esc(cash(op.dollars)) + "</b>" + T("{n} points", { n: n(op.cost) }) + (op.affordable ? "" : " · " + T("{n} to go", { n: n(op.short) })) + "</button>";
+    }).join("") + '</div><div class="muted" style="margin-top:8px">' + T("Credit lands in your account right away and comes off at checkout.") + "</div>" +
       '<div class="muted" id="msg" role="status" style="margin-top:6px"></div></div>';
   }
 
@@ -318,17 +334,17 @@
     var list = d.tiers || [], per = (d.earn && d.earn.perDollar) || 1, me = d.signedIn && d.tier ? d.tier.name : null, last = list.length - 1;
     return list.map(function (t, i) {
       var dot = i === 0 ? mix("currentColor", "transparent", 45) : i === last ? "#f5c518" : accentNow;
-      var what = t.perk || (Number(t.multiplier) > 1 ? n(t.multiplier) + "× points on every order." : i === 0 ? "Everyone starts here. Points on every order." : "Points on every order.");
-      var at = i === 0 ? "Start" : n(Math.round((t.minSpend != null ? t.minSpend : t.minPoints) * per)) + "+ pts";
+      var what = t.perk || (Number(t.multiplier) > 1 ? T("{x}× points on every order.", { x: n(t.multiplier) }) : i === 0 ? T("Everyone starts here. Points on every order.") : T("Points on every order."));
+      var at = i === 0 ? T("Start") : T("{n}+ pts", { n: n(Math.round((t.minSpend != null ? t.minSpend : t.minPoints) * per)) });
       return '<div class="tier' + (t.name === me ? " me" : "") + '"><div class="dot" style="background:' + dot + '"></div><div style="flex:1">' +
-        "<div><b>" + esc(t.name) + "</b>" + (t.name === me ? ' <span class="muted">· you are here</span>' : "") + '</div><div class="muted">' + esc(what) + "</div></div>" +
+        "<div><b>" + esc(t.name) + "</b>" + (t.name === me ? ' <span class="muted">· ' + T("you are here") + "</span>" : "") + '</div><div class="muted">' + esc(what) + "</div></div>" +
         '<div class="muted">' + at + "</div></div>";
     }).join("");
   }
 
   function activity(d) {
     if (!d.signedIn) return "";
-    if (!d.history || !d.history.length) return '<div class="card"><div class="muted">Nothing yet. Your points will show up here after your first order or bid.</div></div>';
+    if (!d.history || !d.history.length) return '<div class="card"><div class="muted">' + T("Nothing yet. Your points will show up here after your first order or bid.") + "</div></div>";
     return '<div class="card act">' + d.history.slice(0, pageMode ? 8 : 5).map(function (x) {
       return '<div class="row"><span>' + esc(x.note || x.kind) + '</span><span class="' + (x.delta > 0 ? "plus" : "minus") + '">' + (x.delta > 0 ? "+" : "") + n(x.delta) + "</span></div>";
     }).join("") + "</div>";
@@ -337,30 +353,34 @@
   function referralCard(d) {
     if (!d.referral || !(d.referral.bonus || d.referral.friend)) return "";
     var link = location.origin + ((window.Shopify && Shopify.routes && Shopify.routes.root) || "/") + "?hfref=" + d.referral.code;
-    return '<div class="card sec"><p class="h st" style="margin:0">Refer a friend</p>' +
-      '<div class="muted">' + (d.referral.friend ? "They get " + n(d.referral.friend) + " points on their first order" : "Share your link") +
-      (d.referral.bonus ? ", you get " + n(d.referral.bonus) + "." : ".") + "</div>" +
-      '<input class="opt" readonly value="' + esc(link) + '" aria-label="Your referral link" style="font-size:13px">' +
-      '<button class="go" data-act="copy" data-link="' + esc(link) + '">Copy my link</button></div>';
+    return '<div class="card sec"><p class="h st" style="margin:0">' + T("Refer a friend") + "</p>" +
+      '<div class="muted">' + (d.referral.friend
+        ? T(d.referral.bonus ? "They get {n} points on their first order, you get {m}." : "They get {n} points on their first order.", { n: n(d.referral.friend), m: n(d.referral.bonus) })
+        : T(d.referral.bonus ? "Share your link, you get {m}." : "Share your link.", { m: n(d.referral.bonus) })) + "</div>" +
+      '<input class="opt" readonly value="' + esc(link) + '" aria-label="' + esc(T("Your referral link")) + '" style="font-size:13px">' +
+      '<button class="go" data-act="copy" data-link="' + esc(link) + '">' + T("Copy my link") + "</button></div>";
   }
 
   function shareCard(d) {
     if (!d.earn.share) return "";
     var canShare = !!navigator.share;
-    return '<div class="card sec"><p class="h st" style="margin:0">Share us, get ' + n(d.earn.share) + " points</p>" +
-      '<div class="muted">Share the store on Instagram, TikTok, Facebook or by text. Once a day. If a friend buys through it, you get the referral bonus too.</div>' +
-      '<button class="go" data-act="share" data-via="' + (canShare ? "native" : "facebook") + '">' + (canShare ? "Share" : "Share on Facebook") + "</button>" +
+    return '<div class="card sec"><p class="h st" style="margin:0">' + T("Share us, get {n} points", { n: n(d.earn.share) }) + "</p>" +
+      '<div class="muted">' + T("Share the store on Instagram, TikTok, Facebook or by text. Once a day. If a friend buys through it, you get the referral bonus too.") + "</div>" +
+      '<button class="go" data-act="share" data-via="' + (canShare ? "native" : "facebook") + '">' + (canShare ? T("Share") : T("Share on Facebook")) + "</button>" +
       '<div class="muted" id="smsg" role="status"></div></div>';
   }
 
   function birthdayCard(d) {
     if (!d.birthday || d.birthday.saved || !d.birthday.bonus) return "";
-    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    return '<div class="card sec"><p class="h st" style="margin:0">Birthday bonus</p>' +
-      '<div class="muted">Get ' + n(d.birthday.bonus) + " points every year in your birthday month. You can set it once.</div>" +
-      '<div class="grid"><select class="opt" id="bm" aria-label="Month">' + months.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + "</option>"; }).join("") +
-      '</select><select class="opt" id="bd" aria-label="Day">' + Array.apply(null, Array(31)).map(function (_, i) { return "<option>" + (i + 1) + "</option>"; }).join("") +
-      '</select></div><button class="go" data-act="birthday">Save my birthday</button><div class="muted" id="bmsg" role="status"></div></div>';
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map(function (m, i) {
+      if (!d.words) return m;
+      try { return new Date(2000, i, 15).toLocaleDateString(cfg.locale, { month: "long" }); } catch (e) { return m; }
+    });
+    return '<div class="card sec"><p class="h st" style="margin:0">' + T("Birthday bonus") + "</p>" +
+      '<div class="muted">' + T("Get {n} points every year in your birthday month. You can set it once.", { n: n(d.birthday.bonus) }) + "</div>" +
+      '<div class="grid"><select class="opt" id="bm" aria-label="' + esc(T("Month")) + '">' + months.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + "</option>"; }).join("") +
+      '</select><select class="opt" id="bd" aria-label="' + esc(T("Day")) + '">' + Array.apply(null, Array(31)).map(function (_, i) { return "<option>" + (i + 1) + "</option>"; }).join("") +
+      '</select></div><button class="go" data-act="birthday">' + T("Save my birthday") + '</button><div class="muted" id="bmsg" role="status"></div></div>';
   }
 
   function clubCard(d, small) {
@@ -386,9 +406,9 @@
     var d = data, o = d.look || null;
     var h = "<style>" + css(look, o) + '</style><div class="page"><div class="top">' + hero(d, true) +
       (d.signedIn && d.earn.streak ? streakCard(d) : "") + "</div>" + buyCard(d) + spinCard(d) + clubCard(d, false) +
-      '<div id="hf-earn"><h2 class="h">Ways to earn</h2>' + earnCards(d) + "</div>" +
-      '<div class="cols"><div><h2 class="h">Tiers</h2>' + tiersList(d) + "</div>" +
-      (d.signedIn ? "<div><h2 class=\"h\">Recent activity</h2>" + activity(d) + "</div>" : "") + "</div>";
+      '<div id="hf-earn"><h2 class="h">' + T("Ways to earn") + '</h2>' + earnCards(d) + "</div>" +
+      '<div class="cols"><div><h2 class="h">' + T("Tiers") + '</h2>' + tiersList(d) + "</div>" +
+      (d.signedIn ? '<div><h2 class="h">' + T("Recent activity") + "</h2>" + activity(d) + "</div>" : "") + "</div>";
     if (d.signedIn) {
       h += '<div class="cols"><div>' + cashIn(d) + "</div><div>" + referralCard(d) + shareCard(d) + birthdayCard(d) + "</div></div>";
     }
@@ -401,15 +421,15 @@
     var d = data, o = d.look || null, live = d.event && d.event.live;
     var h = "<style>" + css(look, o) + '</style><div class="wrap">';
     if (open) {
-      h += '<div class="panel" role="dialog" aria-label="Rewards"><button class="x" aria-label="Close" data-act="close">&times;</button>' + hero(d, false);
+      h += '<div class="panel" role="dialog" aria-label="' + esc(T("Rewards")) + '"><button class="x" aria-label="' + esc(T("Close")) + '" data-act="close">&times;</button>' + hero(d, false);
       if (d.signedIn) h += spinCard(d) + buyCard(d) + cashIn(d) + streakCard(d) + referralCard(d) + shareCard(d) + birthdayCard(d);
       if (d.club) h += '<div class="sec">' + clubCard(d, true) + "</div>";
-      h += '<div class="sec"><p class="h st">Ways to earn</p>' + earnCards(d) + "</div>";
-      if (d.signedIn && d.history && d.history.length) h += '<div class="sec"><p class="h st">Recent activity</p>' + activity(d) + "</div>";
-      h += '<div class="sec"><a class="go ghost" href="' + esc(PAGE_URL) + '">Open my rewards page</a></div></div>';
+      h += '<div class="sec"><p class="h st">' + T("Ways to earn") + '</p>' + earnCards(d) + "</div>";
+      if (d.signedIn && d.history && d.history.length) h += '<div class="sec"><p class="h st">' + T("Recent activity") + '</p>' + activity(d) + "</div>";
+      h += '<div class="sec"><a class="go ghost" href="' + esc(PAGE_URL) + '">' + T("Open my rewards page") + "</a></div></div>";
     }
-    h += '<button class="pill" data-act="toggle" aria-expanded="' + open + '" aria-label="' + esc((cfg.label || "Rewards") + (d.signedIn ? ", " + n(d.points) + " points" : "")) + '">' +
-      '<span class="ic">' + STAR + "</span><span>" + esc(cfg.label || "Rewards") + "</span>" +
+    h += '<button class="pill" data-act="toggle" aria-expanded="' + open + '" aria-label="' + esc(label() + (d.signedIn ? ", " + T("{n} points", { n: n(d.points) }) : "")) + '">' +
+      '<span class="ic">' + STAR + "</span><span>" + esc(label()) + "</span>" +
       (d.signedIn ? '<span class="pts">· ' + n(d.points) + "</span>" : "") + (live ? '<span class="x2">' + n(d.event.multiplier) + "x</span>" : "") + "</button></div>";
     root.innerHTML = h;
   }
@@ -417,15 +437,15 @@
   function redeem(dollars, btn) {
     var msg = root.getElementById("msg");
     var all = root.querySelectorAll(".opt"); for (var i = 0; i < all.length; i++) all[i].disabled = true;
-    if (msg) msg.textContent = "Adding your credit…";
+    if (msg) msg.textContent = T("Adding your credit…");
     var body = new URLSearchParams({ dollars: String(dollars), request_id: Date.now() + "-" + Math.random().toString(36).slice(2, 8) });
-    fetch(ENDPOINT, { method: "POST", credentials: "same-origin", body: body, headers: { Accept: "application/json" } })
+    fetch(ASK, { method: "POST", credentials: "same-origin", body: body, headers: { Accept: "application/json" } })
       .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
       .then(function (r) {
         if (r && r.ok) {
-          return load(true).then(function (d) { if (d) data = d; render(); var m = root.getElementById("msg"); if (m) m.textContent = money(dollars) + " store credit added. It comes off at checkout."; });
+          return load(true).then(function (d) { if (d) data = d; render(); var m = root.getElementById("msg"); if (m) m.textContent = T("{x} store credit added. It comes off at checkout.", { x: money(dollars) }); });
         }
-        if (msg) msg.textContent = (r && r.error) || "That didn't work. Your points are safe.";
+        if (msg) msg.textContent = (r && r.error) || T("That didn't work. Your points are safe.");
         load(true).then(function (d) { if (d) data = d; setTimeout(render, 1800); });
       });
     void btn;
@@ -433,7 +453,7 @@
 
   function copyLink(btn) {
     var link = btn.getAttribute("data-link");
-    var done = function () { btn.textContent = "Copied!"; setTimeout(function () { btn.textContent = "Copy my link"; }, 2000); };
+    var done = function () { btn.textContent = T("Copied!"); setTimeout(function () { btn.textContent = T("Copy my link"); }, 2000); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { btn.textContent = link; });
     else btn.textContent = link;
   }
@@ -443,18 +463,18 @@
   function shareStore(btn) {
     var root0 = (window.Shopify && Shopify.routes && Shopify.routes.root) || "/";
     var url = location.origin + root0 + (data.referral && data.referral.code ? "?hfref=" + data.referral.code : "");
-    var title = document.title.split(/[–|-]/).pop().trim() || "Check out this store";
+    var title = document.title.split(/[–|-]/).pop().trim();
     var claim = function () {
       var msg = root.getElementById("smsg");
-      fetch(ENDPOINT, { method: "POST", credentials: "same-origin", body: new URLSearchParams({ intent: "share" }), headers: { Accept: "application/json" } })
+      fetch(ASK, { method: "POST", credentials: "same-origin", body: new URLSearchParams({ intent: "share" }), headers: { Accept: "application/json" } })
         .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
         .then(function (r) {
-          if (r && r.ok) return load(true).then(function (d) { if (d) data = d; render(); var m = root.getElementById("smsg"); if (m) m.textContent = "+" + n(r.earned) + " points. Thanks for sharing!"; });
-          if (msg) msg.textContent = (r && r.error) || "Thanks for sharing!";
+          if (r && r.ok) return load(true).then(function (d) { if (d) data = d; render(); var m = root.getElementById("smsg"); if (m) m.textContent = T("+{n} points. Thanks for sharing!", { n: n(r.earned) }); });
+          if (msg) msg.textContent = (r && r.error) || T("Thanks for sharing!");
         });
     };
     if (btn.getAttribute("data-via") === "native" && navigator.share) {
-      navigator.share({ title: title, text: "Check out " + title, url: url }).then(claim, function () { /* closed without sharing */ });
+      navigator.share({ title: title || T("Check out this store"), text: title ? T("Check out {x}", { x: title }) : T("Check out this store"), url: url }).then(claim, function () { /* closed without sharing */ });
     } else {
       var w = window.open("https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(url), "hf_share", "width=600,height=520");
       if (w) claim();
@@ -465,12 +485,12 @@
     var msg = root.getElementById("bmsg");
     var body = new URLSearchParams({ intent: "birthday", month: root.getElementById("bm").value, day: root.getElementById("bd").value });
     btn.disabled = true;
-    fetch(ENDPOINT, { method: "POST", credentials: "same-origin", body: body, headers: { Accept: "application/json" } })
+    fetch(ASK, { method: "POST", credentials: "same-origin", body: body, headers: { Accept: "application/json" } })
       .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
       .then(function (r) {
         if (r && r.ok) return load(true).then(function (d) { if (d) data = d; render(); });
         btn.disabled = false;
-        if (msg) msg.textContent = (r && r.error) || "That didn't save. Please try again.";
+        if (msg) msg.textContent = (r && r.error) || T("That didn't save. Please try again.");
       });
   }
 
@@ -482,8 +502,8 @@
     var ev = d.event && d.event.live ? d.event : null;
     var pts = Math.floor(Math.floor(Number(cfg.productPrice) || 0) * (d.earn.perDollar || 0) * (d.multiplier || 1) * (ev ? ev.multiplier : 1));
     var text = isAuction
-      ? (d.earn.win ? "Win this and earn +" + n(d.earn.win) + " bonus points, plus points on what you pay" + (ev ? " (" + n(ev.multiplier) + "x during " + ev.name + ")" : "") : "")
-      : (pts > 0 ? "Earn " + n(pts) + " reward points with this" + (ev ? " (" + n(ev.multiplier) + "x " + ev.name + ")" : "") : "");
+      ? (d.earn.win ? T("Win this and earn +{n} bonus points, plus points on what you pay", { n: n(d.earn.win) }) + (ev ? " (" + T("{n}x during {x}", { n: n(ev.multiplier), x: ev.name }) + ")" : "") : "")
+      : (pts > 0 ? T("Earn {n} reward points with this", { n: n(pts) }) + (ev ? " (" + n(ev.multiplier) + "x " + ev.name + ")" : "") : "");
     if (!text) return;
     // The real product form: visible and with an Add to cart button (themes also hide helper forms, e.g. payment terms).
     function productForm() {

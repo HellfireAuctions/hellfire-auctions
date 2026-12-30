@@ -4,8 +4,9 @@ import prisma from "./db.server.js";
 import {
   normalizeProgram, tierFor, pointsForOrder, pointsForRefund, pointsValue, creditOptions, updateStreak, earnableAmount,
   tierReached, newReferralCode, referralFromOrder, referralDecision, cleanBirthday, birthdayDue, refundedAmount, shareKey,
-  TIER_BONUS_KINDS, tierProgress, tierIndex,
+  TIER_BONUS_KINDS, tierProgress, tierIndex, moneyScale, REFERRAL_MIN_ORDER,
 } from "./rewards-core.js";
+import { readShopPlan } from "./plans.server.js";
 import { storeDay } from "./buy-streak-core.js";
 
 const rewardsShopAllowed = (shop) => {
@@ -23,11 +24,23 @@ function notify(fn, args) {
     .catch((e) => console.error(`[REWARDS] ${fn}`, e?.message || e));
 }
 
+// The store's own currency, and money written the short way ("$5", "€12.50").
+const currencyOf = (shop) => import("./currency.server.js").then((m) => m.shopCurrency(shop)).catch(() => "USD");
+export function shortMoney(value, currency = "USD") {
+  const v = Number(value) || 0;
+  try {
+    const whole = Number.isInteger(v) ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {};
+    return new Intl.NumberFormat("en-US", { style: "currency", currency, currencyDisplay: "narrowSymbol", ...whole }).format(v);
+  } catch {
+    return `$${v}`;
+  }
+}
+
 const gid = (id) => (String(id).startsWith("gid://") ? String(id) : `gid://shopify/Customer/${id}`);
 
 export async function getProgram(shop) {
   const row = await programRow(shop);
-  return { ...normalizeProgram(row || {}), look: row?.look || null, exists: Boolean(row) };
+  return { ...normalizeProgram(row || {}), look: row?.look || null, exists: Boolean(row), pausedAt: row?.pausedAt || null };
 }
 
 export async function saveProgram(shop, input) {
@@ -109,9 +122,49 @@ async function programRow(shop) {
   return row;
 }
 
+// Rewards comes with the paid plans. Remembered like the settings, and forgotten the moment the plan changes. If the
+// plan can't be read this throws: an order's points must wait for a retry, never be skipped as "free plan".
+const paidCache = new Map();
+export async function rewardsPaid(shop) {
+  const hit = paidCache.get(shop);
+  if (hit && Date.now() - hit.at < VIEW_TTL) return hit.paid;
+  const paid = Boolean((await readShopPlan(shop)).rewards);
+  if (paidCache.size > 5000) paidCache.clear();
+  paidCache.set(shop, { at: Date.now(), paid });
+  return paid;
+}
+
 async function activeProgram(shop) {
   const row = await programRow(shop);
-  return row?.enabled ? normalizeProgram(row) : null;
+  return row?.enabled && (await rewardsPaid(shop)) ? normalizeProgram(row) : null;
+}
+
+/**
+ * Rewards just stopped (turned off, or the store went back to the free plan) or started again. While it is stopped
+ * nobody can earn or spend, so the time doesn't count toward points expiring: when it starts again, every member's
+ * last activity moves forward by as long as it was stopped. Balances and tiers are never touched.
+ */
+export async function syncRewardsPause(shop, now = new Date()) {
+  paidCache.delete(shop);
+  forgetViews(shop);
+  const row = await prisma.rewardsProgram.findUnique({ where: { shop } });
+  if (!row) return null;
+  const running = row.enabled && (await rewardsPaid(shop));
+  if (!running) {
+    if (row.pausedAt) return "paused";
+    await prisma.rewardsProgram.updateMany({ where: { shop, pausedAt: null }, data: { pausedAt: now } });
+    forgetViews(shop);
+    return "paused";
+  }
+  if (!row.pausedAt) return "running";
+  const away = now.getTime() - new Date(row.pausedAt).getTime();
+  await prisma.$transaction(async (tx) => {
+    const mine = await tx.rewardsProgram.updateMany({ where: { shop, pausedAt: row.pausedAt }, data: { pausedAt: null } });
+    if (mine.count !== 1 || !(away > 0)) return; // another request already started it again
+    await tx.$executeRaw`UPDATE "RewardsMember" SET "lastActivityAt" = "lastActivityAt" + (${away}::double precision * interval '1 millisecond') WHERE "shop" = ${shop}`;
+  }, { hfQuiet: true });
+  forgetViews(shop);
+  return "resumed";
 }
 
 /** The store's rewards settings when rewards are on, otherwise null. */
@@ -218,6 +271,11 @@ query FindCustomer($q: String!) {
   customers(first: 2, query: $q) { nodes { id email firstName lastName } }
 }`;
 
+const purchaseMoney = async (shop, value) => {
+  const { formatMoney } = await import("./currency.server.js");
+  return formatMoney(value, await currencyOf(shop));
+};
+
 /**
  * The store owner adds or removes points by hand (giveaways, fixes), or records a purchase made off the site.
  * Hand-given points never move a tier; an off-site purchase earns at the customer's tier rate and counts toward
@@ -243,7 +301,7 @@ export async function manualAdjust(shop, admin, { email, points, purchase, note 
     earned = pointsForOrder(spent, program, progressOf(member, program), new Date());
     const r = await applyPoints(shop, customer, {
       delta: earned, kind: "manual-purchase", refId: ref, amount: spent, spend: spent,
-      note: why || `In-person purchase ($${spent.toFixed(2)})`,
+      note: why || `In-person purchase (${await purchaseMoney(shop, spent)})`,
     });
     if (!r.applied) return { ok: false, error: "That wasn't saved. Please try again." };
   }
@@ -280,6 +338,7 @@ export async function ownerSetBirthday(shop, admin, { email, month, day }) {
 
 /** Saved once by the customer. Changing it later isn't allowed (so it can't be moved to collect twice). */
 export async function setBirthday(shop, customerId, month, day) {
+  if (!(await activeProgram(shop))) return { ok: false, error: "Rewards are off for this store." };
   const birthday = cleanBirthday(month, day);
   if (!birthday) return { ok: false, error: "Pick a real date." };
   const id = gid(customerId);
@@ -300,7 +359,7 @@ async function payReferral(shop, order, customer, amount, program) {
   const earlier = await prisma.rewardsLedger.count({
     where: { shop, customerId: gid(customer.id), kind: "order", NOT: { refId: String(order.id) } },
   });
-  const decision = referralDecision({ referrer, friendId: customer.id, friendEmail: customer.email, amount, friendOrderedBefore: earlier > 0 });
+  const decision = referralDecision({ referrer, friendId: customer.id, friendEmail: customer.email, amount, friendOrderedBefore: earlier > 0, minOrder: REFERRAL_MIN_ORDER * moneyScale(order.currency) });
   if (!decision.ok) {
     console.log("[REWARDS] referral not paid", JSON.stringify({ shop, order: order.id, reason: decision.reason }));
     return decision;
@@ -434,7 +493,7 @@ export async function memberView(shop, customerId) {
 
 async function readMemberView(shop, customerId) {
   const program = await getProgram(shop);
-  if (!program.enabled) return { enabled: false };
+  if (!program.enabled || !(await rewardsPaid(shop))) return { enabled: false };
   expireInactive(shop, program).catch((e) => console.error("[REWARDS] expiry", e?.message || e)); // at most once a day
   let member = null;
   if (customerId) {
@@ -452,6 +511,7 @@ async function readMemberView(shop, customerId) {
     }
   }
   const points = member?.points || 0;
+  const scale = moneyScale(await currencyOf(shop));
   const held = member ? await pointsHeld(shop, customerId).catch(() => 0) : 0;
   const t = tierFor(progressOf(member, program), program.tiers);
   const history = member
@@ -493,7 +553,7 @@ async function readMemberView(shop, customerId) {
     referral: member?.referralCode ? { code: member.referralCode, bonus: program.referralBonus, friend: program.friendBonus } : null,
     birthday: member ? { saved: Boolean(member.birthday), bonus: program.birthdayBonus } : null,
     tiers: program.tiers,
-    options: creditOptions(points, program),
+    options: creditOptions(points, program, [1, 2, 5, 10, 25].map((v) => v * scale)),
     pointsPerCredit: program.pointsPerCredit,
     look: program.look,
     // Buy 5 days in a row, get $5 (the owner's store only)
@@ -518,9 +578,9 @@ mutation Credit($id: ID!, $input: StoreCreditAccountCreditInput!) {
  */
 export async function redeem({ shop, customerId, dollars, currency, admin, requestId }) {
   const program = await getProgram(shop);
-  if (!program.enabled) return { ok: false, error: "Rewards are off for this store." };
+  if (!program.enabled || !(await rewardsPaid(shop))) return { ok: false, error: "Rewards are off for this store." };
   dollars = Math.trunc(Number(dollars));
-  if (!(dollars >= 1 && dollars <= 500)) return { ok: false, error: "Pick an amount." };
+  if (!(dollars >= 1 && dollars <= 500 * moneyScale(currency))) return { ok: false, error: "Pick an amount." };
   const cost = dollars * program.pointsPerCredit;
   const id = gid(customerId);
   const member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: id } } });
@@ -528,7 +588,7 @@ export async function redeem({ shop, customerId, dollars, currency, admin, reque
   const held = await pointsHeld(shop, customerId);
   if (member.points - held < cost) return { ok: false, error: `${held.toLocaleString("en-US")} of your points are held for auctions you're winning.` };
   const ref = requestId || `${id}:${Date.now()}`;
-  const took = await applyPoints(shop, { id }, { delta: -cost, kind: "redeem", refId: ref, amount: dollars, note: `$${dollars} store credit` });
+  const took = await applyPoints(shop, { id }, { delta: -cost, kind: "redeem", refId: ref, amount: dollars, note: `${shortMoney(dollars, currency || "USD")} store credit` });
   if (!took.applied) return { ok: false, error: "Already done." };
   try {
     const res = await admin.graphql(CREDIT, {

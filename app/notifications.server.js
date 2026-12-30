@@ -1007,19 +1007,21 @@ async function rewardsShop(shop) {
   return (await response.json())?.data?.shop || {};
 }
 
-function rewardsMoney(value, currency) {
+function rewardsMoney(value, currency, locale = "en-US") {
   try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency: currency || "USD" }).format(value);
+    return new Intl.NumberFormat(locale, { style: "currency", currency: currency || "USD" }).format(value);
   } catch {
     return `$${Number(value).toFixed(2)}`;
   }
 }
 
-async function sendRewardsEmail({ shop, member, subject, heading, lines }) {
+// `build` writes the email in English once the customer's language is known, so dates and numbers read right in it.
+async function sendRewardsEmail({ shop, member, build }) {
   if (!notificationsEnabled() || !member?.email) return;
   if (!(await prefsAllow(shop, member.customerId, "rewards", "REWARDS"))) return; // turned off by the customer
   const info = await rewardsShop(shop);
   const lang = await customerLanguage(shop, member.customerId);
+  const { subject, heading, lines } = build({ locale: !lang || lang === "en" ? "en-US" : lang, currency: info.currencyCode });
   await sendEmail({
     to: member.email,
     subject,
@@ -1040,29 +1042,35 @@ export async function notifyRewardsTier({ shop, member, tier }) {
   await sendRewardsEmail({
     shop,
     member,
-    subject: `You reached ${tier.name}!`,
-    heading: `${first ? first + ", y" : "Y"}ou're now ${tier.name}`,
-    lines: [
-      `You've earned enough points to reach ${tier.name}.`,
-      tier.perk ? `Your new perk: ${tier.perk}.` : `Keep earning to unlock more.`,
-      `You have ${Number(member.points).toLocaleString("en-US")} points to spend.`,
-    ],
+    build: ({ locale }) => ({
+      subject: `You reached ${tier.name}!`,
+      heading: `${first ? first + ", y" : "Y"}ou're now ${tier.name}`,
+      lines: [
+        `You've earned enough points to reach ${tier.name}.`,
+        tier.perk ? `Your new perk: ${tier.perk}.` : `Keep earning to unlock more.`,
+        `You have ${Number(member.points).toLocaleString(locale)} points to spend.`,
+      ],
+    }),
   });
 }
 
 /** A member's points will expire soon because they haven't shopped or bid for a while. */
 export async function notifyRewardsExpiring({ shop, member, expires, value }) {
-  const info = await rewardsShop(shop).catch(() => ({}));
-  const day = new Date(expires).toLocaleDateString("en-US", { month: "long", day: "numeric" });
   await sendRewardsEmail({
     shop,
     member,
-    subject: `Your ${Number(member.points).toLocaleString("en-US")} points expire ${day}`,
-    heading: "Don't lose your points",
-    lines: [
-      `You have ${Number(member.points).toLocaleString("en-US")} points, worth ${rewardsMoney(value, info.currencyCode)} in store credit.`,
-      `They expire on ${day}. Any order or bid before then keeps them, or cash them in for store credit now.`,
-    ],
+    build: ({ locale, currency }) => {
+      const day = new Date(expires).toLocaleDateString(locale, { month: "long", day: "numeric" });
+      const points = Number(member.points).toLocaleString(locale);
+      return {
+        subject: `Your ${points} points expire ${day}`,
+        heading: "Don't lose your points",
+        lines: [
+          `You have ${points} points, worth ${rewardsMoney(value, currency, locale)} in store credit.`,
+          `They expire on ${day}. Any order or bid before then keeps them, or cash them in for store credit now.`,
+        ],
+      };
+    },
   });
 }
 

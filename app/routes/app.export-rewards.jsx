@@ -3,6 +3,7 @@ import prisma from "../db.server";
 import { csvCell } from "../sales-export";
 import { getProgram } from "../rewards.server";
 import { pointsValue, tierFor, tierProgress } from "../rewards-core";
+import { shopCurrency } from "../currency.server";
 import { rewardsAllowed } from "../rewards-shopify.server";
 
 // Admin-only: every rewards member as a CSV for Excel or Google Sheets. The store's own data, always downloadable.
@@ -13,8 +14,10 @@ export const loader = async ({ request }) => {
   const program = await getProgram(shop);
   const members = await prisma.rewardsMember.findMany({ where: { shop }, orderBy: { lifetimeSpend: "desc" }, take: 50000 });
   const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+  const code = await shopCurrency(shop);
+  const unit = code === "USD" ? "$" : code;
   const header = [
-    "Name", "Email", "Tier", "Points now", "Points worth ($)", "Points earned all time", "Spent all time ($)",
+    "Name", "Email", "Tier", "Points now", `Points worth (${unit})`, "Points earned all time", `Spent all time (${unit})`,
     "Level progress (points)", "Birthday (MM-DD)", "Referral code", "Joined", "Last activity",
   ];
   const rows = members.map((m) => {

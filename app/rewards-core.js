@@ -21,6 +21,27 @@ export const REFERRAL_MIN_ORDER = 10;
 /** A birthday must be saved this long before its first bonus, so nobody sets "this month" to grab points. */
 export const BIRTHDAY_WAIT_DAYS = 30;
 
+// About what one US dollar is in currencies where one unit is worth much less. Amounts built into the program (cash-in
+// buttons, the smallest referral order, a new store's starting numbers) are multiplied by this, so $5 becomes 500 yen.
+const SCALES = {
+  10: ["MXN", "INR", "PHP", "THB", "TWD", "CZK", "ZAR", "TRY", "UYU", "UAH", "EGP", "DOP", "SEK", "NOK", "DKK", "MDL", "MAD", "HKD", "GTQ", "HNL"],
+  100: ["JPY", "HUF", "ISK", "KZT", "PKR", "LKR", "KES", "CRC", "RSD", "JMD", "BDT", "NPR", "AMD", "DZD", "RUB", "XPF"],
+  1000: ["KRW", "CLP", "COP", "ARS", "PYG", "NGN", "UGX", "TZS", "XOF", "XAF", "MNT", "MMK"],
+  10000: ["VND", "IDR", "LAK", "KHR", "UZS"],
+};
+const SCALE_OF = Object.fromEntries(Object.entries(SCALES).flatMap(([n, codes]) => codes.map((c) => [c, Number(n)])));
+export const moneyScale = (currency) => SCALE_OF[String(currency || "").toUpperCase()] || 1;
+
+/** The numbers a store starts with, sized for its own money. Stores in dollars, euros or pounds get the usual ones. */
+export function startingProgram(currency) {
+  const p = normalizeProgram({});
+  const k = moneyScale(currency);
+  if (k === 1) return p;
+  for (const key of ["winBonus", "streakBonus", "referralBonus", "friendBonus", "signupBonus", "birthdayBonus", "shareBonus"]) p[key] *= k;
+  p.tiers = p.tiers.map((t) => ({ ...t, minSpend: t.minSpend * k, minPoints: t.minPoints * k }));
+  return p;
+}
+
 function asInt(v, fallback, min = 0, max = 1_000_000) {
   const n = Math.round(Number(v));
   if (!Number.isFinite(n)) return fallback;
@@ -256,7 +277,7 @@ export function referralFromOrder(order) {
  * Should this order pay referral points? Both the member who shared and the friend earn, once per friend, ever.
  * Blocks: sharing with yourself (same customer or same email), friends who already ordered, tiny orders.
  */
-export function referralDecision({ referrer, friendId, friendEmail, amount, friendOrderedBefore }) {
+export function referralDecision({ referrer, friendId, friendEmail, amount, friendOrderedBefore, minOrder = REFERRAL_MIN_ORDER }) {
   if (!referrer) return { ok: false, reason: "unknown code" };
   const tail = (v) => String(v || "").split("/").pop();
   if (tail(referrer.customerId) === tail(friendId)) return { ok: false, reason: "own link" };
@@ -264,7 +285,7 @@ export function referralDecision({ referrer, friendId, friendEmail, amount, frie
   const b = String(friendEmail || "").trim().toLowerCase();
   if (a && b && a === b) return { ok: false, reason: "same email" };
   if (friendOrderedBefore) return { ok: false, reason: "not a new customer" };
-  if (!(Number(amount) >= REFERRAL_MIN_ORDER)) return { ok: false, reason: "order too small" };
+  if (!(Number(amount) >= minOrder)) return { ok: false, reason: "order too small" };
   return { ok: true };
 }
 

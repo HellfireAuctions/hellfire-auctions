@@ -7,7 +7,10 @@ import { BILLING_NAMES, PLANS, HOT_BID_THRESHOLD, TRIAL_DAYS } from "./plans.sha
 export { BILLING_NAMES, PLANS, HOT_BID_THRESHOLD, TRIAL_DAYS };
 
 // Stores listed in COMPLIMENTARY_SHOPS (comma-separated) get Inferno for free (e.g. the app owner's own store).
+// PLAN_TEST_SHOPS takes a practice store off that list for a while, to see the app the way a paying store does.
+const listed = (value, shop) => String(value || "").toLowerCase().split(",").map((s) => s.trim()).includes(String(shop).toLowerCase());
 function isComplimentary(shop) {
+  if (listed(process.env.PLAN_TEST_SHOPS, shop)) return false;
   return (process.env.COMPLIMENTARY_SHOPS || "")
     .split(",")
     .map((s) => s.trim().toLowerCase())
@@ -25,6 +28,13 @@ export async function getShopPlan(shop) {
   }
 }
 
+/** The saved plan, but a database problem is an error here instead of quietly looking like the free plan. */
+export async function readShopPlan(shop) {
+  if (isComplimentary(shop)) return PLANS.INFERNO;
+  const row = await prisma.shopPlan.findUnique({ where: { shop } });
+  return PLANS[row?.plan] || PLANS.SPARK;
+}
+
 // `confirm` marks the plan as chosen by the merchant (a paid plan is active, or Spark was picked on purpose).
 // Saving what Shopify says never un-chooses.
 export async function setShopPlan(shop, planKey, subscriptionId = null, { confirm = Boolean(subscriptionId) } = {}) {
@@ -34,6 +44,8 @@ export async function setShopPlan(shop, planKey, subscriptionId = null, { confir
     create: { shop, plan: planKey, subscriptionId, planConfirmedAt: confirm ? now : null },
     update: confirm ? { plan: planKey, subscriptionId, planConfirmedAt: now } : { plan: planKey, subscriptionId },
   });
+  // Moving to or from the free plan pauses or resumes Rewards (points are kept either way).
+  await import("./rewards.server.js").then((m) => m.syncRewardsPause(shop)).catch((e) => console.error("[REWARDS] plan change", e?.message || e));
 }
 
 // Has this store been asked to choose a plan yet? If the table can't be read, the merchant is never blocked.

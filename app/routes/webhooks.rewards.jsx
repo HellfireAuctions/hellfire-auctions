@@ -1,6 +1,6 @@
 import { authenticate, unauthenticated } from "../shopify.server";
 import { readWebhook, guardWebhook } from "../webhook-guard.server";
-import { onOrderPaid, onRefund } from "../rewards.server";
+import { activeRewards, onOrderPaid, onRefund } from "../rewards.server";
 import { clubOrderShipped } from "../club-order.server";
 import { offerSpin } from "../wheel.server";
 import { buyStreakPaid, buyStreakRefund } from "../buy-streak.server";
@@ -34,7 +34,8 @@ export const action = async ({ request }) => {
   await guardWebhook(normalized, async () => {
     if (normalized === "ORDERS_PAID") {
       // Ask Shopify how the order was paid (one quick call, no database). If that fails, Shopify retries the webhook.
-      const storeCredit = await storeCreditUsed(shop, payload.id);
+      // Rewards off or paused (free plan): nothing is asked and nothing is kept.
+      const storeCredit = (await activeRewards(shop)) ? await storeCreditUsed(shop, payload.id) : 0;
       const r = await onOrderPaid(shop, payload, { storeCredit });
       if (r?.applied) console.log("[REWARDS] order points", JSON.stringify({ shop, order: payload?.id, points: r.member?.points, storeCredit }));
       const buy = await buyStreakPaid(shop, payload, { storeCredit }); // buy 5 days in a row, get $5

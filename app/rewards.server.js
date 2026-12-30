@@ -559,7 +559,7 @@ async function readMemberView(shop, customerId) {
     // Buy 5 days in a row, get $5 (the owner's store only)
     buy: await import("./buy-streak.server.js").then((m) => m.buyStreakView(shop, customerId)).catch((e) => { console.error("[BUY STREAK] view", e?.message || e); return null; }),
     // A first-order prize wheel spin this shopper hasn't used yet (the owner's store only)
-    spin: customerId ? await import("./wheel.server.js").then((m) => m.waitingSpin(shop, customerId)).catch(() => null) : null,
+    spin: customerId ? await import("./wheel.server.js").then((m) => m.waitingSpin(shop, customerId)).then(async (s) => s || (await import("./store-wheel.server.js")).waitingStoreSpin(shop, customerId)).catch(() => null) : null,
     history: history.map((h) => ({ delta: h.delta, kind: h.kind, note: h.note, at: h.createdAt })),
   };
 }

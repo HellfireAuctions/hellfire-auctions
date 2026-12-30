@@ -3,6 +3,7 @@
 import crypto from "node:crypto";
 import prisma from "./db.server.js";
 import { onDataChanged } from "./live-cache.server.js";
+import { readShopPlan } from "./plans.server.js";
 import { claimWaiting, forgetPerson, fromRows, mergeInto, onCart, onCheckout, onHello, onOrder, prune, toRows } from "./live-carts-core.js";
 
 // While it is in beta only these stores see it. CARTS_SHOPS (comma-separated, or "all") replaces the list.
@@ -14,11 +15,11 @@ export function cartsAllowed(shop) {
 export const CART_SCOPES = ["read_orders"];
 export const CART_TOPICS = ["CARTS_CREATE", "CARTS_UPDATE", "CHECKOUTS_CREATE", "CHECKOUTS_UPDATE", "ORDERS_CREATE"];
 
-const shops = new Map(); // shop -> { enabled, book, waiting, dropped, dirty, timer }
+const shops = new Map(); // shop -> { enabled, paid (its plan has Live Carts), book, waiting, dropped, dirty, timer }
 
 async function load(shop) {
-  const row = await prisma.liveCartBook.findUnique({ where: { shop } });
-  return { enabled: Boolean(row?.enabled), book: fromRows(row?.carts), waiting: new Map(), dropped: new Set(), dirty: false, timer: null };
+  const [row, plan] = await Promise.all([prisma.liveCartBook.findUnique({ where: { shop } }), readShopPlan(shop)]);
+  return { enabled: Boolean(row?.enabled), paid: Boolean(plan.carts), book: fromRows(row?.carts), waiting: new Map(), dropped: new Set(), dirty: false, timer: null };
 }
 export function shopBook(shop) {
   let entry = shops.get(shop);
@@ -28,6 +29,13 @@ export function shopBook(shop) {
     entry.catch(() => { if (shops.get(shop) === entry) shops.delete(shop); });
   }
   return entry;
+}
+
+/** The store moved to another plan: Live Carts stops or starts again by itself (nothing is deleted early). */
+export async function cartsPlanChanged(shop) {
+  if (!shops.has(shop)) return;
+  const [s, plan] = await Promise.all([shopBook(shop), readShopPlan(shop)]);
+  s.paid = Boolean(plan.carts);
 }
 
 export async function saveBook(shop) {
@@ -72,7 +80,7 @@ if (!g.__HELLFIRE_CARTS__) {
 export async function cartEvent(shop, topic, payload, now = Date.now()) {
   if (!cartsAllowed(shop)) return false;
   const s = await shopBook(shop);
-  if (!s.enabled) return false;
+  if (!s.enabled || !s.paid) return false;
   const before = new Set(s.book.keys());
   const run = topic.startsWith("CARTS_") ? onCart : topic.startsWith("CHECKOUTS_") ? onCheckout : topic === "ORDERS_CREATE" ? onOrder : null;
   const changed = run ? run(s.book, payload, now) : false;
@@ -85,7 +93,7 @@ export async function cartEvent(shop, topic, payload, now = Date.now()) {
 export async function cartHello(shop, cart, customerId) {
   if (!cartsAllowed(shop)) return { on: false };
   const s = await shopBook(shop);
-  if (!s.enabled) return { on: false };
+  if (!s.enabled || !s.paid) return { on: false };
   if (onHello(s.book, cart, customerId, s.waiting)) later(shop, s);
   return { on: true };
 }

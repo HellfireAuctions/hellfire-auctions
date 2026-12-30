@@ -27,24 +27,32 @@ export function drawPlayer(canvas, first = {}) {
   const cheer = () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 260, 0.07), i * 110));
 
   // ---------- the wheel ----------
+  // Every name gets the same slice. A prize wheel passes `sizes` instead, so each slice is as wide as its real chance.
+  function cuts(list) {
+    if (!o.sizes) { const step = TAU / Math.max(1, list.length); return { from: (i) => i * step, size: () => step, at: (a) => Math.floor(a / step) % list.length }; }
+    const all = list.reduce((n, i) => n + o.sizes[i], 0) || 1, edges = [0];
+    for (const i of list) edges.push(edges[edges.length - 1] + (o.sizes[i] / all) * TAU);
+    return { from: (i) => edges[i], size: (i) => edges[i + 1] - edges[i], at: (a) => { const k = edges.findIndex((e) => e > a); return k < 1 ? list.length - 1 : k - 1; } };
+  }
   function wheelFace(list, size) {
     const key = list.length + "|" + size + "|" + (list[0] ?? "") + "|" + (list[list.length - 1] ?? "") + "|" + o.names.length;
     if (face?.key === key) return face.c;
-    const c = document.createElement("canvas"), g = c.getContext("2d"), R = size / 2, n = Math.max(1, list.length), step = TAU / n;
+    const c = document.createElement("canvas"), g = c.getContext("2d"), R = size / 2, n = Math.max(1, list.length), cut = cuts(list);
     c.width = c.height = Math.ceil(size * dpr); g.scale(dpr, dpr); g.translate(R, R);
     for (let i = 0; i < n; i++) {
-      const color = HUES[n % HUES.length === 1 && n > 1 && i === n - 1 ? 3 : i % HUES.length];
-      g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R - 9, i * step, (i + 1) * step + (n > 1 && i < n - 1 ? 0.002 : 0)); g.closePath();
+      const color = HUES[o.hues ? o.hues[list[i]] % HUES.length : n % HUES.length === 1 && n > 1 && i === n - 1 ? 3 : i % HUES.length], a = cut.from(i), b = list.length ? a + cut.size(i) : TAU;
+      g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R - 9, a, b + (n > 1 && i < n - 1 ? 0.002 : 0)); g.closePath();
       g.fillStyle = color; g.fill();
       if (n > 1 && n <= 180) { g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = n > 60 ? 0.6 : 2; g.stroke(); }
     }
-    const px = clamp(Math.min(R * 0.13, step * R * 0.62), 0, 30);
-    if (px >= 6.5) {
-      g.fillStyle = INK; g.textAlign = "right"; g.textBaseline = "middle"; g.font = font(px, 700);
+    if (o.sizes || TAU / n * R * 0.62 >= 6.5) {
+      g.fillStyle = INK; g.textAlign = "right"; g.textBaseline = "middle";
       for (let i = 0; i < list.length; i++) {
+        const px = clamp(Math.min(R * 0.13, cut.size(i) * R * 0.62), 0, 30);
+        if (px < 6.5) continue;
         const text = o.names[list[i]], room = R * 0.68;
         g.font = font(px, 700); const wide = g.measureText(text).width; if (wide > room) g.font = font(Math.max(px * 0.62, (px * room) / wide), 700);
-        g.save(); g.rotate((i + 0.5) * step);
+        g.save(); g.rotate(cut.from(i) + cut.size(i) / 2);
         g.fillText(fit(g, text, room + 1), R - 9 - Math.max(8, px * 0.55), 0); g.restore();
       }
     }
@@ -58,8 +66,8 @@ export function drawPlayer(canvas, first = {}) {
     return c;
   }
   const spinTo = (round, list, winner) => { // where the wheel stops: somewhere inside the winner's own slice
-    const r = rng(o.seed + round * 7919), step = TAU / list.length, i = list.indexOf(winner);
-    return { turn: TAU * (6 + Math.floor(r() * 3)) - (i + 0.12 + r() * 0.76) * step - Math.PI / 2 - 0, from: r() * TAU };
+    const r = rng(o.seed + round * 7919), cut = cuts(list), i = list.indexOf(winner);
+    return { turn: TAU * (6 + Math.floor(r() * 3)) - cut.from(i) - (0.12 + r() * 0.76) * cut.size(i) - Math.PI / 2, from: r() * TAU };
   };
   function drawWheel(now) {
     const size = Math.min(W - 12, H - 92), R = size / 2, cx = W / 2, lift = Math.max(0, (H - size - 92) / 2), cy = 34 + R + lift, low = H - 26 - lift;
@@ -75,8 +83,7 @@ export function drawPlayer(canvas, first = {}) {
       angle = from + (turn - from) * eased;
       landed = t >= 0 && u >= 1; moving = t >= 0 && u < 1;
     }
-    const step = TAU / Math.max(1, list.length);
-    const under = list.length ? Math.floor((((-Math.PI / 2 - angle) % TAU) + TAU) % TAU / step) % list.length : -1;
+    const under = list.length ? cuts(list).at((((-Math.PI / 2 - angle) % TAU) + TAU) % TAU) : -1;
     if (under !== lastSlice) { if (lastSlice >= 0 && moving) { kick = now; beep(1500, 28, 0.035, "square"); } lastSlice = under; }
     ctx.save(); ctx.translate(cx, cy + 5); ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.beginPath(); ctx.arc(0, 0, R - 1, 0, TAU); ctx.fill(); ctx.restore();
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(angle); ctx.drawImage(wheelFace(list, size), -R, -R, size, size); ctx.restore();
@@ -92,14 +99,14 @@ export function drawPlayer(canvas, first = {}) {
     ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(0, 1, 5, 0, TAU); ctx.fill(); ctx.restore();
     // the name at the pointer: with hundreds of names the slices are too thin to read
     if (list.length && o.order && under >= 0) pill(cx, low, o.names[list[under]], landed ? "#ffc94d" : "#fff", 21, W - 24);
+    else if (o.hint != null) { if (o.hint) pill(cx, low, o.hint, "#fff", 17, W - 24); }
     else if (list.length) pill(cx, low, word("inIt", "{n} in the draw").replace("{n}", list.length.toLocaleString()), "#fff", 17, W - 24);
     else pill(cx, low, word("first", "Be the first to enter"), "#fff", 17, W - 24);
     if (o.order && landed) {
       const since = now - o.startsAt - round * (o.timing.run + o.timing.gap) - o.timing.run;
-      once("w" + round, cheer);
-      confetti(since, o.seed + round);
+      if (!o.dull) { once("w" + round, cheer); confetti(since, o.seed + round); }
       const last = round === o.winners - 1;
-      if (since > 700) card(last && o.winners > 1 && since > 3200 ? o.order.slice(0, o.winners) : [o.order[round]], clamp((since - 700) / 350, 0, 1), o.winners > 1 && !(last && since > 3200) ? round + 1 : 0);
+      if (since > 700 && !o.noCard) card(last && o.winners > 1 && since > 3200 ? o.order.slice(0, o.winners) : [o.order[round]], clamp((since - 700) / 350, 0, 1), o.winners > 1 && !(last && since > 3200) ? round + 1 : 0);
     }
   }
   function star(x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); for (let i = 0; i < 10; i++) { const q = i % 2 ? r * 0.45 : r, a = -Math.PI / 2 + (i * Math.PI) / 5; ctx.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } ctx.closePath(); ctx.fill(); }
@@ -326,7 +333,7 @@ export function drawPlayer(canvas, first = {}) {
     const game = o.game;
     o = { ...o, ...next, words: { ...o.words, ...(next.words || {}) } };
     if (next.startsAt || next.order) { heard = new Set(); lastSlice = -1; }
-    if (game !== o.game || next.names) face = null;
+    if (game !== o.game || next.names || next.sizes) face = null;
     if (game !== o.game || !W) size();
     told = next.order !== undefined ? "" : told;
     go();

@@ -17,6 +17,8 @@ export const PLANS = {
     autoExtend: false,
     rewards: false, // the Rewards program comes with every paid plan
     giveaways: false, // the wheel and duck race giveaways
+    wheel: false, // the first-order prize wheel
+    carts: false, // Live Carts
     calendar: "SIMPLE", // what the calendar can do: see CALENDAR_LEVELS in calendar-core.js
   },
   BLAZE: {
@@ -31,6 +33,8 @@ export const PLANS = {
     autoExtend: false,
     rewards: true,
     giveaways: false,
+    wheel: false,
+    carts: false,
     calendar: "FULL",
   },
   INFERNO: {
@@ -45,6 +49,8 @@ export const PLANS = {
     autoExtend: true,
     rewards: true,
     giveaways: true,
+    wheel: true,
+    carts: true,
     calendar: "ALL",
   },
 };

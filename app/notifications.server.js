@@ -829,9 +829,11 @@ export async function emailDataRequest({ shop, customerId, report }) {
       `Shopify sent a data request for customer ${customerId}${data?.customer?.email ? ` (${data.customer.email})` : ""}.`,
       `Records held: ${report.bids} bid(s) on ${report.auctions} auction(s), ${report.watches} watch(es), ${report.notices} email notice record(s). Blocked by you: ${report.blocked ? "yes" : "no"}.`,
       report.liveDrops && report.liveDrops.claims ? `Live Drops: ${report.liveDrops.claims} claim(s) (${liveRows.join("; ")}), ${report.liveDrops.invoices} invoice(s), ${report.liveDrops.paid} paid, ${report.liveDrops.unpaidStrikes} unpaid.` : "No Live Drops records are held.",
+      report.rewards ? `Rewards: ${report.rewards.points} points, tier ${report.rewards.tier || "none"}, ${report.rewards.history.length} history record(s), with the member's name and email. You can see and download them on the Rewards page.` : "No Rewards records are held.",
+      report.spin ? `Prize wheel: one spin from order ${report.spin.order || "unknown"}, prize ${report.spin.prize || "not spun yet"}, kept with ${[report.spin.name, report.spin.email].filter(Boolean).join(", ") || "no name"}.` : "No prize wheel record is held.",
       report.giveaways?.length ? `Giveaways entered: ${report.giveaways.length} (${report.giveaways.slice(0, 25).map((e) => e.giveaway?.prize || "a giveaway").join("; ")}), shown as "${report.giveaways[0].name}".` : "No giveaway entries are held.",
       rows.length ? `Visible bid amounts: ${rows.join("; ")}` : "No bid amounts are held.",
-      "The app stores no name, address or payment details. Please share this with the customer if they asked for it.",
+      "The app never stores addresses or payment details. Please share this with the customer if they asked for it.",
     ],
     shopName: data?.shop?.name || "your store",
   });
@@ -1075,6 +1077,49 @@ export async function notifyRewardsExpiring({ shop, member, expires, value }) {
         ],
       };
     },
+  });
+}
+
+// ---------- The prize wheel for every store ----------
+
+/** A new customer's first order is paid: here is their free spin. */
+export async function notifyStoreSpin({ shop, spin }) {
+  if (!notificationsEnabled() || !spin?.email) return;
+  if (!(await prefsAllow(shop, spin.customerId, "rewards", "REWARDS"))) return;
+  const [info, lang, { wheelT }] = await Promise.all([rewardsShop(shop), customerLanguage(shop, spin.customerId), import("./store-wheel-i18n.js")]);
+  const T = wheelT(lang), name = info.name || shop;
+  await sendEmail({
+    to: spin.email, subject: T("You earned a free spin!"), heading: T("You earned a free spin!"),
+    lines: [T("Thank you for your first order at {x}! It earned you one free spin on our prize wheel, and every slice wins.", { x: name })],
+    buttonLabel: T("Spin the wheel"), buttonUrl: await wheelLink(shop, spin, info), shopName: name, replyTo: info.contactEmail || info.email || undefined,
+    prefsUrl: prefsUrl(shop, spin.customerId, lang), lang, plain: true,
+  });
+}
+
+/** They spun: tell the shopper what they won, and the owner when there is something to do. */
+export async function notifyStorePrize({ shop, spin }) {
+  if (!notificationsEnabled() || !spin?.prizeInfo) return;
+  const [info, lang, { wheelT }, { prizeLabel, prizeNote }, { wonInfo }] = await Promise.all([rewardsShop(shop), customerLanguage(shop, spin.customerId), import("./store-wheel-i18n.js"), import("./store-wheel-core.js"), import("./store-wheel.server.js")]);
+  const T = wheelT(lang), won = wonInfo(spin), locale = !lang || lang === "en" ? "en-US" : lang, currency = info.currencyCode || "USD", name = info.name || shop;
+  if (spin.email) {
+    const what = prizeLabel(won, T, locale, currency), title = T("You won {x}!", { x: what });
+    await sendEmail({
+      to: spin.email, subject: title, heading: title,
+      lines: [...(won.code ? [T("Your code: {x}", { x: won.code })] : []), prizeNote(won, T, (ms) => new Date(ms).toLocaleDateString(locale, { month: "long", day: "numeric", year: "numeric" }))].filter(Boolean),
+      buttonLabel: T("Back to the shop"), buttonUrl: info.primaryDomain?.url || null, shopName: name, replyTo: info.contactEmail || info.email || undefined, lang, plain: true,
+    }).catch((e) => console.error("[WHEEL] prize email", e?.message || e));
+  }
+  const to = info.email || info.contactEmail, gift = won.type === "gift";
+  if (!to || (!gift && spin.delivered)) return;
+  const what = prizeLabel(won, wheelT("en"), "en-US", currency), order = spin.orderName || "their first order";
+  await sendEmail({
+    to, subject: gift ? `Pack a prize wheel gift: ${order}` : `A prize wheel prize needs you: ${order}`, heading: gift ? "A gift to pack" : "A wheel prize didn't go through",
+    lines: [
+      `${spin.name || "A new customer"}${spin.email ? ` (${spin.email})` : ""} won ${what} on order ${order}.`,
+      !spin.delivered ? (gift ? "I couldn't put the note on the order, so please remember this one yourself." : "It couldn't be given automatically. Please add it by hand on the customer's page in Shopify.")
+        : won.shipped ? "That order already shipped, so please get in touch with them about the gift." : "It's written in the order's note, and the order is tagged PRIZE WHEEL.",
+    ],
+    buttonLabel: "Open the order", buttonUrl: `https://admin.shopify.com/store/${shop.replace(".myshopify.com", "")}/orders/${String(spin.orderId).split("/").pop()}`, shopName: info.name || "your store", plain: true,
   });
 }
 

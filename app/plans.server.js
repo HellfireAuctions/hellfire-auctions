@@ -46,6 +46,7 @@ export async function setShopPlan(shop, planKey, subscriptionId = null, { confir
   });
   // Moving to or from the free plan pauses or resumes Rewards (points are kept either way).
   await import("./rewards.server.js").then((m) => m.syncRewardsPause(shop)).catch((e) => console.error("[REWARDS] plan change", e?.message || e));
+  await import("./live-carts.server.js").then((m) => m.cartsPlanChanged(shop)).catch((e) => console.error("[carts] plan change", e?.message || e));
 }
 
 // Has this store been asked to choose a plan yet? If the table can't be read, the merchant is never blocked.

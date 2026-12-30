@@ -34,6 +34,7 @@ export const loader = async ({ request }) => {
   const shop = session.shop;
   if (!cartsAllowed(shop)) throw new Response("Not found", { status: 404 });
   const s = await shopBook(shop);
+  if (!s.paid) return { locked: true, enabled: false, wasOn: s.enabled };
   if (!s.enabled) return { enabled: false, allowed: await granted(admin).catch(() => false), scopes: CART_SCOPES };
   const photos = await lookUp(admin, shop);
   const zone = await storeZone(admin, shop);
@@ -48,6 +49,7 @@ export const action = async ({ request }) => {
   const form = await request.formData();
   try {
     if (form.get("intent") === "on") {
+      if (!(await shopBook(shop)).paid) return { error: "Live Carts comes with the Inferno plan." };
       if (!(await granted(admin))) return { error: "Shopify hasn't given the permission yet. Press Turn on and approve it." };
       const errors = await subscribeCarts(admin);
       if (errors.length) return { error: "Shopify wouldn't connect the carts: " + errors.join("; ") };
@@ -149,6 +151,19 @@ export default function Carts() {
       {error || result?.error ? <s-banner tone="critical">{error || result.error}</s-banner> : null}
     </>
   );
+  if (data.locked) {
+    return (
+      <s-page heading="Analytics">
+        <AnalyticsTabs current="carts" />
+        {banners}
+        <s-section heading="Live Carts comes with the Inferno plan">
+          <s-paragraph>Watch carts fill up as it happens: the photos, the total, and who it is when they&rsquo;re signed in or have started checking out.</s-paragraph>
+          {data.wasOn ? <s-paragraph>Yours is paused, and it starts again by itself if you move back to Inferno.</s-paragraph> : null}
+          <div style={{ marginTop: 12, display: "flex", gap: 10, flexWrap: "wrap" }}><s-button variant="primary" href="/app/plans">See plans</s-button>{data.wasOn ? <s-button disabled={busy || undefined} onClick={() => submit({ intent: "off" }, { method: "post" })}>Turn off</s-button> : null}</div>
+        </s-section>
+      </s-page>
+    );
+  }
   if (!on) {
     return (
       <s-page heading="Analytics">

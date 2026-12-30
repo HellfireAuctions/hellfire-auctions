@@ -6,6 +6,7 @@ import { readWebhook, guardWebhook } from "../webhook-guard.server";
 import { customerData, forgetCustomer, forgetShop } from "../rewards.server";
 import { forgetCalendar } from "../calendar.server";
 import { forgetCartCustomer, forgetCarts } from "../live-carts.server";
+import { spinDataFor } from "../store-wheel.server";
 import { drawDataFor, forgetDrawCustomer, forgetDraws } from "../draws.server";
 
 // Rewards: points balance, tier and history (shown in the customer's data report).
@@ -45,6 +46,7 @@ export const action = async ({ request }) => {
           liveDrops: await liveDropsDataFor({ shop, customerId }),
           rewards: await rewardsDataFor(shop, customerId),
           giveaways: await drawDataFor(shop, customerId),
+          spin: await spinDataFor(shop, customerId),
           events: events.map((e) => ({ title: e.auction?.title || "Auction", amount: e.amount, at: e.createdAt })),
         };
         await emailDataRequest({ shop, customerId, report }).catch((error) => console.error("[compliance] data request email failed:", error?.message || error));

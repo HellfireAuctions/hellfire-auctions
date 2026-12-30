@@ -398,8 +398,8 @@
   // An unused prize wheel spin (first order)
   function spinCard(d) {
     if (!d.spin || !d.spin.code) return "";
-    return '<div class="card sec"><p class="h st" style="margin:0">You have a free spin</p><div class="muted" style="font-size:14px">Your first order earned you a turn on the prize wheel. Every slice wins.</div>' +
-      '<a class="go" href="' + esc(PAGE_URL.replace(/my-rewards$/, "spin") + "?c=" + encodeURIComponent(d.spin.code)) + '">Spin the wheel</a></div>';
+    return '<div class="card sec"><p class="h st" style="margin:0">' + T("You have a free spin") + '</p><div class="muted" style="font-size:14px">' + T("Your first order earned you a turn on the prize wheel. Every slice wins.") + "</div>" +
+      '<a class="go" href="' + esc(PAGE_URL.replace(/my-rewards$/, "spin") + "?c=" + encodeURIComponent(d.spin.code)) + '">' + T("Spin the wheel") + "</a></div>";
   }
 
   function renderPage() {

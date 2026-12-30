@@ -347,7 +347,9 @@ model RewardsLedger {
 model RewardsWheel {
   shop      String   @id
   enabled   Boolean  @default(false)
-  odds      Json?
+  odds      Json?    // Hellfire Frags' own wheel
+  prizes    Json?    // every other store's own prizes (store-wheel-core.js)
+  codeDays  Int      @default(90) // how long a won discount code works; 0 = no end
   minOrder  Float    @default(0)
   updatedAt DateTime @updatedAt
 }
@@ -363,6 +365,7 @@ model RewardsSpin {
   email      String?
   respins    Int       @default(0)
   prize      String?   // null until they spin
+  prizeInfo  Json?     // what was won, as it was at the time (stores with their own prizes)
   detail     String?   // the discount code, or "shipped" when the order had already left
   delivered  Boolean   @default(false)
   createdAt  DateTime  @default(now())

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Form, useActionData, useLoaderData, useNavigation, useSubmit } from "react-router";
 import { authenticate } from "../shopify.server";
-import { calendarAllowed, deleteCalendarEvent, getCalendar, previewKey, saveCalendarEvent, saveCalendarSettings, showCalendarEvent } from "../calendar.server";
+import { calendarAllowed, calendarRules, deleteCalendarEvent, getCalendar, previewKey, saveCalendarEvent, saveCalendarSettings, showCalendarEvent } from "../calendar.server";
 import { drawText, readText } from "../calendar-text";
 import { MEDIA_SCOPES, mediaAllowed, mediaFor } from "../calendar-media.server";
 import { checkUpload } from "../calendar-media";
 import { giveawayPage } from "../giveaways.server";
 import { addToMainMenu, findInMenus } from "../store-menu.server";
-import { KINDS, MAX_NOTES, REPEATS, dayIn, occurrences, addDays, timeLabel, validZone } from "../calendar-core";
+import { KINDS, MAX_NOTES, REPEATS, dayIn, occurrences, addDays, timeLabel, validZone, kindAllowed, eventsForPlan } from "../calendar-core";
 
 async function storeZone(admin) {
   try {
@@ -26,18 +26,20 @@ export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
   if (!calendarAllowed(shop)) throw new Response("Not found", { status: 404 });
-  const [{ settings, events }, zone, menu, canUpload] = await Promise.all([getCalendar(shop), storeZone(admin), findInMenus(admin, PATH), mediaAllowed(admin).catch(() => false)]);
+  const [{ settings, events }, rules, zone, menu, canUpload] = await Promise.all([getCalendar(shop), calendarRules(shop), storeZone(admin), findInMenus(admin, PATH), mediaAllowed(admin).catch(() => false)]);
   if (zone && zone !== settings.timezone) {
     await saveCalendarSettings(shop, { timezone: zone });
     settings.timezone = zone;
   }
   const today = dayIn(new Date(), settings.timezone);
   const media = await mediaFor(shop, events.map((e) => e.mediaId));
-  const rows = events.map((e) => ({ ...e, media: media.get(e.mediaId) || null, next: occurrences(e, today, addDays(today, 800))[0] || null }));
+  // On a smaller plan than before, some saved events wait until the store moves back up.
+  const shown = new Set(eventsForPlan(events.map((e) => ({ ...e, hidden: false })), rules).map((e) => e.id));
+  const rows = events.map((e) => ({ ...e, waiting: !shown.has(e.id), media: media.get(e.mediaId) || null, next: occurrences(e, today, addDays(today, 800))[0] || null }));
   const upcoming = rows.filter((e) => e.next).sort((a, b) => (a.next + (a.startTime || "") < b.next + (b.startTime || "") ? -1 : 1));
   const past = rows.filter((e) => !e.next).reverse();
   const page = `https://${shop}${PATH}`;
-  return { menu, canUpload, scopes: MEDIA_SCOPES, giveaways: giveawayPage(shop), settings, upcoming, past, today, page, preview: `${page}?preview=${previewKey(shop)}` };
+  return { rules, menu, canUpload, scopes: MEDIA_SCOPES, giveaways: giveawayPage(shop), settings, upcoming, past, today, page, preview: `${page}?preview=${previewKey(shop)}` };
 };
 
 export const action = async ({ request }) => {
@@ -70,7 +72,7 @@ export const action = async ({ request }) => {
     return addToMainMenu(admin, { title: settings.heading, path: PATH });
   }
   if (intent === "settings") {
-    await saveCalendarSettings(shop, { heading: form.get("heading"), intro: form.get("intro"), showAuctions: form.get("showAuctions") === "1" });
+    await saveCalendarSettings(shop, { heading: form.get("heading"), intro: form.get("intro"), ...((await calendarRules(shop)).extras ? { showAuctions: form.get("showAuctions") === "1" } : {}) });
     return { message: "Saved." };
   }
   return { error: "Unknown action." };
@@ -232,7 +234,9 @@ function MediaBox({ event, canUpload, scopes, onBusy }) {
   );
 }
 
-export function EventForm({ event, today, busy, onCancel, canUpload, scopes }) {
+const PlansLink = ({ children }) => <s-link href="/app/plans">{children}</s-link>;
+
+export function EventForm({ event, today, busy, onCancel, canUpload, scopes, rules }) {
   const isEdit = Boolean(event?.id);
   const [allDay, setAllDay] = useState(event ? !event.startTime : false);
   const [start, setStart] = useState(event?.startDay || today);
@@ -268,7 +272,7 @@ export function EventForm({ event, today, busy, onCancel, canUpload, scopes }) {
         <label style={field}>End date<input style={input} type="date" name="endDay" required value={end} onChange={(e) => setEnd(e.target.value)} /></label>
         {allDay ? null : <label style={field}>End time<input style={input} type="time" name="endTime" defaultValue={event ? event.endTime || "" : "16:30"} /></label>}
       </div>
-      <details open={repeat !== "NONE" || undefined}>
+      {rules.extras ? <details open={repeat !== "NONE" || undefined}>
         <summary style={{ cursor: "pointer", fontSize: 16, padding: "8px 0" }}>Is this a recurring event?</summary>
         <div style={{ ...pair, marginTop: 10 }}>
           <label style={field}>Repeats
@@ -276,18 +280,20 @@ export function EventForm({ event, today, busy, onCancel, canUpload, scopes }) {
           </label>
           {repeat === "NONE" ? null : <label style={field}>Stop repeating after (optional)<input style={input} type="date" name="repeatUntil" defaultValue={event?.repeatUntil || ""} /></label>}
         </div>
-      </details>
+      </details> : null}
 
       <strong style={{ fontSize: 16, borderTop: "1px solid #dfe3e8", paddingTop: 20 }}>Event Details</strong>
       <label style={field}>Event location<input style={input} name="location" maxLength={200} defaultValue={event?.location || ""} placeholder="Enter an event location (optional)" /></label>
       <DescriptionBox value={event?.notes || ""} />
 
-      <MediaBox event={event} canUpload={canUpload} scopes={scopes} onBusy={setUploading} />
+      {rules.extras
+        ? <MediaBox event={event} canUpload={canUpload} scopes={scopes} onBusy={setUploading} />
+        : <s-paragraph>Pictures, videos, links and repeating events come with the paid plans. <PlansLink>See plans</PlansLink></s-paragraph>}
       <div style={pair}>
         <label style={field}>Tag color
-          <select style={input} name="kind" value={kind} onChange={(e) => { setPicked(true); setKind(e.target.value); }}>{KINDS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
+          <select style={input} name="kind" value={kind} onChange={(e) => { setPicked(true); setKind(e.target.value); }}>{KINDS.map((k) => <option key={k.key} value={k.key} disabled={!kindAllowed(k.key, rules) && k.key !== event?.kind}>{k.label}{kindAllowed(k.key, rules) ? "" : " (Inferno plan)"}</option>)}</select>
         </label>
-        <label style={field}>Link (optional)<input style={input} name="link" maxLength={500} defaultValue={event?.link || ""} placeholder="A page to send people to" /></label>
+        {rules.extras ? <label style={field}>Link (optional)<input style={input} name="link" maxLength={500} defaultValue={event?.link || ""} placeholder="A page to send people to" /></label> : null}
       </div>
       <label style={field}>On the calendar
         <select style={input} name="hidden" defaultValue={event?.hidden ? "1" : "0"}><option value="0">Show: customers can see it</option><option value="1">Hide: only I can see it</option></select>
@@ -321,7 +327,7 @@ export function EventRow({ e, busy, onEdit, onCopy }) {
       <Switch on={!e.hidden} name={e.title} busy={busy} onFlip={() => submit({ intent: "show", id: e.id, show: e.hidden ? "1" : "0" }, { method: "post" })} />
       <span style={{ background: kindOf(e.kind).color, color: "#fff", borderRadius: 6, padding: "3px 8px", fontSize: 12, fontWeight: 600 }}>{kindOf(e.kind).label}</span>
       <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-        <div style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{e.title}{e.hidden ? " (hidden)" : ""}</div>
+        <div style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{e.title}{e.hidden ? " (hidden)" : ""}{e.waiting ? " (saved, but not part of your plan)" : ""}</div>
         <div style={{ fontSize: 14 }}>{dayText(e.next || e.startDay)}{span}, {timeLabel(e)}{e.media && !e.media.ready ? (e.media.failed ? ". Shopify couldn't use that file: edit this event and add another" : ". Shopify is getting the video ready") : ""}{e.repeat === "NONE" ? "" : `. ${REPEATS.find((r) => r.key === e.repeat)?.label}`}</div>
       </div>
       {e.media?.thumb ? <img src={e.media.thumb} alt="" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 6 }} /> : null}
@@ -335,7 +341,7 @@ export function EventRow({ e, busy, onEdit, onCopy }) {
 }
 
 export default function Calendar() {
-  const { menu, canUpload, scopes, giveaways, settings, upcoming, past, today, page, preview } = useLoaderData();
+  const { rules, menu, canUpload, scopes, giveaways, settings, upcoming, past, today, page, preview } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const busy = useNavigation().state !== "idle";
@@ -362,7 +368,7 @@ export default function Calendar() {
       <s-page heading={form.event?.id ? `Edit Event - ${form.event.title}` : "Create Event"}>
         {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
         <s-section>
-          <EventForm canUpload={canUpload} scopes={scopes} key={form.key} event={form.event} today={today} busy={busy} onCancel={() => setForm(null)} />
+          <EventForm rules={rules} canUpload={canUpload} scopes={scopes} key={form.key} event={form.event} today={today} busy={busy} onCancel={() => setForm(null)} />
           <s-paragraph>Times are your store&rsquo;s time ({settings.timezone}).</s-paragraph>
         </s-section>
       </s-page>
@@ -375,6 +381,7 @@ export default function Calendar() {
       {banners}
       <s-section heading="Events">
         <div style={{ margin: "4px 0 14px" }}><s-button variant="primary" onClick={() => open(null)}>Create event</s-button></div>
+        {rules.perMonth ? <s-paragraph>The free plan holds {rules.perMonth} events in each month. Paid plans hold as many as you like. <PlansLink>See plans</PlansLink></s-paragraph> : null}
         {giveaways ? <s-paragraph>Giveaways you set up on your <s-link href={giveaways} target="_blank">games page</s-link> go on the calendar by themselves. No need to add them here.</s-paragraph> : null}
         {upcoming.length ? upcoming.map(row) : <s-paragraph>Nothing coming up yet.</s-paragraph>}
       </s-section>
@@ -399,9 +406,9 @@ export default function Calendar() {
           <input type="hidden" name="intent" value="settings" />
           <label style={field}>Page title<input style={input} name="heading" maxLength={80} defaultValue={settings.heading} /></label>
           <label style={field}>Words under the title (optional)<textarea style={{ ...input, minHeight: 70 }} name="intro" maxLength={600} defaultValue={settings.intro} /></label>
-          <label style={{ fontSize: 15, display: "flex", gap: 8, alignItems: "center" }}>
+          {rules.extras ? <label style={{ fontSize: 15, display: "flex", gap: 8, alignItems: "center" }}>
             <input style={{ width: 20, height: 20 }} type="checkbox" name="showAuctions" value="1" defaultChecked={settings.showAuctions} /> Show the days my auctions end, by itself
-          </label>
+          </label> : <s-paragraph>Paid plans can also show the days your auctions end, by itself.</s-paragraph>}
           <div><s-button type="submit" disabled={busy || undefined}>Save</s-button></div>
         </Form>
       </s-section>

@@ -4,7 +4,8 @@ import prisma from "./db.server.js";
 import { cached } from "./live-cache.server.js";
 import { mediaFor } from "./calendar-media.server.js";
 import { giveawaysFor } from "./giveaways.server.js";
-import { MAX_EVENTS, calendarView, readEvent, validZone } from "./calendar-core.js";
+import { readShopPlan } from "./plans.server.js";
+import { CALENDAR_LEVELS, MAX_EVENTS, calendarView, eventsForPlan, keepLocked, planError, readEvent, validZone } from "./calendar-core.js";
 
 // While it is in beta only these stores see it. CALENDAR_SHOPS (comma-separated, or "all") replaces the list.
 const BETA = "onlyultrafrags.myshopify.com,777518-34.myshopify.com,hellfire-auctions-dev.myshopify.com";
@@ -12,6 +13,9 @@ export function calendarAllowed(shop) {
   const list = String(process.env.CALENDAR_SHOPS || BETA).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   return list.includes("all") || list.includes(String(shop || "").toLowerCase());
 }
+
+/** What this store's plan lets the calendar do. */
+export const calendarRules = async (shop) => CALENDAR_LEVELS[(await readShopPlan(shop)).calendar] || CALENDAR_LEVELS.SIMPLE;
 
 export const CALENDAR_DEFAULTS = { enabled: false, heading: "Calendar", intro: "", showAuctions: true, timezone: "America/New_York" };
 
@@ -34,8 +38,14 @@ export async function saveCalendarSettings(shop, changes) {
 }
 
 export async function saveCalendarEvent(shop, id, input) {
-  const { event, error } = readEvent(input);
+  const rules = await calendarRules(shop);
+  const old = id ? await prisma.calendarEvent.findFirst({ where: { id, shop } }) : null;
+  if (id && !old) return { error: "That event was already deleted." };
+  const { event, error } = readEvent(keepLocked(input, old, rules));
   if (error) return { error };
+  const others = rules.perMonth ? await prisma.calendarEvent.findMany({ where: { shop, startDay: { startsWith: event.startDay.slice(0, 7) }, ...(id ? { NOT: { id } } : {}) }, select: { startDay: true } }) : [];
+  const no = planError(event, old, others, rules);
+  if (no) return { error: no };
   if (id) {
     const { count } = await prisma.calendarEvent.updateMany({ where: { id, shop }, data: event });
     return count ? { event } : { error: "That event was already deleted." };
@@ -64,9 +74,12 @@ export function previewOk(shop, key) {
 // The shoppers' page. Rows stay in memory until something changes, so browsing never wakes the database.
 // With `all` (the owner's private preview) hidden events are drawn too.
 export async function calendarPageData(shop, now = new Date(), all = false) {
-  const { settings, events: saved } = await cached("calendar:" + shop, () => getCalendar(shop));
-  const events = all ? saved.map((e) => ({ ...e, hidden: false })) : saved;
-  const auctions = settings.showAuctions
+  const { settings, events: saved, rules } = await cached("calendar:" + shop, async () => {
+    const [calendar, level] = await Promise.all([getCalendar(shop), calendarRules(shop)]);
+    return { ...calendar, rules: level };
+  });
+  const events = eventsForPlan(all ? saved.map((e) => ({ ...e, hidden: false })) : saved, rules);
+  const auctions = settings.showAuctions && rules.extras
     ? await cached("calendar-auctions:" + shop, () => prisma.auction.findMany({
         where: { shop, isTest: false, endsAt: { gt: new Date() }, status: { notIn: ["CANCELLED", "DRAFT"] } }, select: { endsAt: true }, take: 2000,
       }))

@@ -20,6 +20,50 @@ export const REPEATS = [
   { key: "BIWEEKLY", label: "Every 2 weeks" },
   { key: "MONTHLY", label: "Every month, same date" },
 ];
+
+// What each plan's calendar can do. perMonth: how many events a month holds (null: as many as you like).
+// extras: pictures and videos, links, repeating events, and the days auctions end. shows: live shows and product
+// features (new launches, deals of the day). Nothing is ever deleted: a store that moves down keeps every event, and
+// the parts its plan doesn't have simply don't show until it moves back up.
+export const CALENDAR_LEVELS = {
+  SIMPLE: { perMonth: 3, extras: false, shows: false },
+  FULL: { perMonth: null, extras: true, shows: false },
+  ALL: { perMonth: null, extras: true, shows: true },
+};
+export const SHOW_KINDS = ["LIVE", "LAUNCH", "DEAL"];
+export const kindAllowed = (kind, rules) => rules.shows || !SHOW_KINDS.includes(kind);
+const monthOf = (day) => String(day).slice(0, 7);
+const inOrder = (a, b) => (a.startDay + (a.startTime || "") + a.id < b.startDay + (b.startTime || "") + b.id ? -1 : 1);
+
+/** The parts of an event the plan doesn't have are left as they were saved (or empty on a new event), never changed. */
+export function keepLocked(input, old, rules) {
+  return rules.extras ? input : { ...input, repeat: old?.repeat || "NONE", repeatUntil: old?.repeatUntil || "", link: old?.link || "", mediaId: old?.mediaId || "" };
+}
+
+/** Why this event can't be saved on the plan, or null. `others`: the store's other events. */
+export function planError(event, old, others, rules) {
+  if (!kindAllowed(event.kind, rules) && event.kind !== old?.kind) return "Live shows, new launches and deals of the day come with the Inferno plan. Pick another tag for this event.";
+  if (rules.perMonth && !(old && monthOf(old.startDay) === monthOf(event.startDay))) {
+    const used = others.filter((e) => monthOf(e.startDay) === monthOf(event.startDay)).length;
+    if (used >= rules.perMonth) return `The free plan holds ${rules.perMonth} events in a month, and that month is full. Delete one, pick another month, or move up a plan for as many as you like.`;
+  }
+  return null;
+}
+
+/** The events shoppers see on the plan, with the parts it doesn't have left out. */
+export function eventsForPlan(events, rules) {
+  let list = events.filter((e) => kindAllowed(e.kind, rules));
+  if (!rules.extras) list = list.map((e) => ({ ...e, repeat: "NONE", repeatUntil: null, link: null, mediaId: null }));
+  if (rules.perMonth) {
+    const count = new Map();
+    list = [...list].filter((e) => !e.hidden).sort(inOrder).filter((e) => {
+      const n = (count.get(monthOf(e.startDay)) || 0) + 1;
+      count.set(monthOf(e.startDay), n);
+      return n <= rules.perMonth;
+    });
+  }
+  return list;
+}
 export const MAX_EVENTS = 500;
 export const MAX_NOTES = 20000;
 const DEFAULT_TZ = "America/New_York";

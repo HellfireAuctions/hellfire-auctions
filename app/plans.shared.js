@@ -16,6 +16,7 @@ export const PLANS = {
     insights: false,
     autoExtend: false,
     rewards: false, // the Rewards program comes with every paid plan
+    calendar: "SIMPLE", // what the calendar can do: see CALENDAR_LEVELS in calendar-core.js
   },
   BLAZE: {
     key: "BLAZE",
@@ -28,6 +29,7 @@ export const PLANS = {
     insights: false,
     autoExtend: false,
     rewards: true,
+    calendar: "FULL",
   },
   INFERNO: {
     key: "INFERNO",
@@ -40,6 +42,7 @@ export const PLANS = {
     insights: true,
     autoExtend: true,
     rewards: true,
+    calendar: "ALL",
   },
 };
 

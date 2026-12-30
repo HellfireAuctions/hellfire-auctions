@@ -2,7 +2,8 @@ import fs from "node:fs";
 import { CALENDAR_WORDS } from "../app/calendar-i18n.js";
 import { menuWith, toMenuInput } from "../app/store-menu.js";
 import assert from "node:assert/strict";
-import { AUCTION_KIND, KINDS, readEvent, occurrences, calendarView, localToUtc, cleanLink, timeLabel, dayIn } from "../app/calendar-core.js";
+import { PLANS } from "../app/plans.shared.js";
+import { CALENDAR_LEVELS, SHOW_KINDS, eventsForPlan, keepLocked, planError, AUCTION_KIND, KINDS, readEvent, occurrences, calendarView, localToUtc, cleanLink, timeLabel, dayIn } from "../app/calendar-core.js";
 import { checkUpload, readMedia } from "../app/calendar-media.js";
 import { giveawayItems } from "../app/giveaways.js";
 import { parseText, plainText } from "../app/calendar-text.js";
@@ -111,4 +112,30 @@ const menu = [{ id: "1", title: "Home", type: "FRONTPAGE", url: "/", items: [] }
 assert.ok(menuWith(menu, "/apps/hellfire-auctions/calendar"));
 assert.ok(!menuWith(menu.slice(0, 1), "/apps/hellfire-auctions/calendar") && !menuWith(null, "/x"));
 assert.deepEqual(toMenuInput(menu), menu);
+// what each plan's calendar can do
+const { SIMPLE, FULL, ALL } = CALENDAR_LEVELS;
+assert.deepEqual([PLANS.SPARK.calendar, PLANS.BLAZE.calendar, PLANS.INFERNO.calendar], ["SIMPLE", "FULL", "ALL"]);
+const jan = (n, more = {}) => ({ id: "j" + n, ...ok({ title: "E" + n, startDay: `2027-01-0${n}`, allDay: "1" }), id2: n, ...more, ...{ id: "j" + n } });
+const three = [jan(1), jan(2), jan(3)];
+assert.match(planError(jan(4), null, three, SIMPLE), /3 events in a month/);
+assert.equal(planError(jan(4), null, three.slice(0, 2), SIMPLE), null);
+assert.equal(planError({ ...jan(4), startDay: "2027-02-01" }, null, three, SIMPLE), null, "another month has room");
+assert.equal(planError(jan(3), jan(3), three, SIMPLE), null, "an event already in a full month can still be edited");
+assert.match(planError({ ...jan(3), startDay: "2027-01-09" }, { ...jan(3), startDay: "2027-02-09" }, three, SIMPLE), /full/, "moving one into a full month");
+for (const many of [FULL, ALL]) assert.equal(planError(jan(4), null, three, many), null);
+for (const kind of SHOW_KINDS) {
+  assert.match(planError(jan(1, { kind }), null, [], SIMPLE), /Inferno/);
+  assert.match(planError(jan(1, { kind }), null, [], FULL), /Inferno/);
+  assert.equal(planError(jan(1, { kind }), jan(1, { kind }), [], FULL), null, "one made before can still be corrected");
+  assert.equal(planError(jan(1, { kind }), null, [], ALL), null);
+}
+const rich = jan(1, { repeat: "WEEKLY", link: "https://x.test/", mediaId: pic });
+assert.deepEqual([keepLocked({ link: "https://new.test", repeat: "MONTHLY", mediaId: vid }, rich, SIMPLE)].map((e) => [e.link, e.repeat, e.mediaId])[0], ["https://x.test/", "WEEKLY", pic], "editing on the free plan never erases them");
+assert.equal(readEvent(keepLocked({ ...base, link: "https://new.test", repeat: "WEEKLY", mediaId: vid }, null, SIMPLE)).event.link, null);
+assert.deepEqual(keepLocked(rich, null, FULL), rich);
+const mix = [jan(5), jan(4), rich, jan(2, { kind: "LIVE" }), jan(3, { hidden: true }), jan(6)];
+assert.deepEqual(eventsForPlan(mix, SIMPLE).map((e) => e.id), ["j1", "j4", "j5"], "the first three that can show");
+assert.deepEqual([eventsForPlan(mix, SIMPLE)[0]].map((e) => [e.link, e.repeat, e.mediaId])[0], [null, "NONE", null]);
+assert.deepEqual(eventsForPlan(mix, FULL).map((e) => e.id), ["j5", "j4", "j1", "j3", "j6"]);
+assert.deepEqual(eventsForPlan(mix, ALL), mix, "the top plan changes nothing");
 console.log("calendar: all good");

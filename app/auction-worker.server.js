@@ -1486,6 +1486,19 @@ function schedule(ms) {
   workerDueAt = Date.now() + ms;
   workerTimer = setTimeout(runScheduledTick, ms);
   globalThis.__HELLFIRE_AUCTION_WORKER__ = workerTimer;
+  globalThis.__HF_WORKER_DUE__ = workerDueAt; // the health check compares this with the clock
+}
+
+// What the health check reports about the database. Counted here, while the database is awake for the worker anyway, so the
+// uptime monitor never has to wake it.
+async function noteOverdue() {
+  const overdue = await prisma.auction.count({
+    where: {
+      endsAt: { lt: new Date(Date.now() - 5 * 60_000) },
+      status: { in: ["LIVE", "UPCOMING", "DRAFT", "SETTLING", "SETTLEMENT_RETRY"] },
+    },
+  });
+  globalThis.__HF_DB_PROBLEMS__ = overdue > 0 ? [`${overdue} auction(s) are past their end time and not settled`] : [];
 }
 
 // An auction was created or changed somewhere in the app: work out the next due moment again (a few seconds later, once
@@ -1517,8 +1530,10 @@ async function runScheduledTick() {
   let delay = 60_000;
   try {
     await tick();
+    await noteOverdue();
     delay = await nextDelayMs();
   } catch (error) {
+    globalThis.__HF_DB_PROBLEMS__ = ["the auction worker's last pass failed"];
     console.error("[hellfire-auctions] scheduled tick failed:", error);
     alertOwner("worker-tick", "The auction worker hit an error", [String(error?.message || error).slice(0, 300), "Auctions may not end or settle until this is fixed."]);
   } finally {

@@ -65,6 +65,19 @@ export async function subscribeRewards(admin) {
   return { ok: errors.length === 0, errors };
 }
 
+// The prize wheel listens for paid orders at its own address, so it works with or without Rewards.
+const wheelUrl = () => callbackUrl().replace(/rewards$/, "wheel");
+const wheelHooks = async (admin) => ((await gql(admin, LIST, { topics: ["ORDERS_PAID"] }))?.webhookSubscriptions?.nodes || []).filter((n) => n.uri === wheelUrl());
+export async function subscribeWheel(admin) {
+  if ((await wheelHooks(admin)).length) return { ok: true, errors: [] };
+  const d = await gql(admin, CREATE, { topic: "ORDERS_PAID", sub: { uri: wheelUrl() } });
+  const errors = (d?.webhookSubscriptionCreate?.userErrors || []).map((e) => e.message);
+  return { ok: errors.length === 0, errors };
+}
+export async function unsubscribeWheel(admin) {
+  for (const n of await wheelHooks(admin)) await gql(admin, DELETE, { id: n.id });
+}
+
 /** Rewards turned off: stop receiving this store's orders at all. */
 export async function unsubscribeRewards(admin) {
   for (const n of await ours(admin)) await gql(admin, DELETE, { id: n.id });

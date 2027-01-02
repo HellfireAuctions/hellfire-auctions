@@ -347,7 +347,9 @@ model RewardsLedger {
 model RewardsWheel {
   shop      String   @id
   enabled   Boolean  @default(false)
-  odds      Json?
+  odds      Json?    // Hellfire Frags' own wheel
+  prizes    Json?    // every other store's own prizes (store-wheel-core.js)
+  codeDays  Int      @default(90) // how long a won discount code works; 0 = no end
   minOrder  Float    @default(0)
   updatedAt DateTime @updatedAt
 }
@@ -363,6 +365,7 @@ model RewardsSpin {
   email      String?
   respins    Int       @default(0)
   prize      String?   // null until they spin
+  prizeInfo  Json?     // what was won, as it was at the time (stores with their own prizes)
   detail     String?   // the discount code, or "shipped" when the order had already left
   delivered  Boolean   @default(false)
   createdAt  DateTime  @default(now())
@@ -430,6 +433,46 @@ model CalendarEvent {
   updatedAt   DateTime @updatedAt
 
   @@index([shop, startDay])
+}
+
+// Giveaways for every store: Spin the Wheel and the Duck Race (see draws.server.js).
+model Giveaway {
+  id         String          @id @default(cuid())
+  shop       String
+  game       String          // WHEEL | DUCK
+  title      String?
+  prize      String          @default("")
+  details    String?
+  names      Json            @default("[]") // names the owner typed or pasted in
+  winners    Int             @default(1)
+  seconds    Int             @default(30)
+  quick      Boolean         @default(false) // drawn on the owner's screen from a list; never on the store
+  mediaId    String?         // a picture of the prize, in the store's own Shopify Files
+  closesAt   DateTime?
+  playsAt    DateTime?
+  drawnAt    DateTime?
+  startsAt   DateTime?       // when it starts moving on every screen
+  result     Json?           // { order: every entrant from first to last, seed }
+  notifiedAt DateTime?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  entries    GiveawayEntry[]
+
+  @@index([shop, createdAt])
+  @@index([drawnAt, playsAt])
+}
+
+model GiveawayEntry {
+  id         String   @id @default(cuid())
+  giveawayId String
+  shop       String
+  customerId String
+  name       String   // what other shoppers see: first name and last initial
+  createdAt  DateTime @default(now())
+  giveaway   Giveaway @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+
+  @@unique([giveawayId, customerId])
+  @@index([shop, customerId])
 }
 
 // Live carts: what is in shoppers' carts, kept for 2 weeks (see live-carts.server.js).

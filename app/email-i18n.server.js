@@ -4,6 +4,7 @@
 // The dictionaries below are generated from the catalogs in i18n/ by scripts/apply-i18n.cjs; do not edit them by hand.
 
 import { REWARDS_EMAILS } from "./rewards-i18n.js";
+import { DRAW_EMAILS } from "./draws-i18n.js";
 
 /*I18N:emails*/export const DICT = {
   "es": {
@@ -338,7 +339,7 @@ import { REWARDS_EMAILS } from "./rewards-i18n.js";
   }
 };/*END*/
 
-for (const [lang, words] of Object.entries(REWARDS_EMAILS)) Object.assign(DICT[lang], words);
+for (const [lang, words] of [...Object.entries(REWARDS_EMAILS), ...Object.entries(DRAW_EMAILS)]) Object.assign(DICT[lang], words);
 
 export const LANGS = Object.keys(DICT);
 

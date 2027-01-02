@@ -1,5 +1,5 @@
 // Live carts: kept in this server's memory, so shoppers adding and removing things all day never wake the database.
-// The book is saved whenever the database is awake for something else, and otherwise at most every 30 minutes.
+// The book is saved whenever the database is awake for something else, and otherwise at most every 2 hours, and when the server stops.
 import crypto from "node:crypto";
 import prisma from "./db.server.js";
 import { onDataChanged } from "./live-cache.server.js";
@@ -55,12 +55,14 @@ export async function saveBook(shop) {
 function later(shop, s) {
   s.dirty = true;
   if (s.timer) return;
-  s.timer = setTimeout(() => { s.timer = null; saveBook(shop); }, 30 * 60_000);
+  s.timer = setTimeout(() => { s.timer = null; saveBook(shop); }, 120 * 60_000);
   s.timer.unref?.();
 }
 const g = globalThis;
 if (!g.__HELLFIRE_CARTS__) {
   g.__HELLFIRE_CARTS__ = true;
+  // A new version is going live: keep the carts that were not saved yet. (The web server handles the actual shutdown.)
+  process.once("SIGTERM", () => { for (const [shop, p] of shops) p.then((s) => s.dirty && saveBook(shop)).catch(() => {}); });
   let soon = null;
   onDataChanged(() => { // the database is awake anyway: save now instead of waking it later
     if (soon) return;

@@ -112,13 +112,16 @@ export async function applyPoints(shop, customer, { delta, kind, refId, note, am
 }
 
 // Every bid asks "does this store have rewards on?": remembered so stores without rewards cost nothing.
+// Counts every change, so an answer that was being read while something changed is used once and never remembered.
+let changes = 0;
 const programCache = new Map();
 async function programRow(shop) {
   const hit = programCache.get(shop);
   if (hit && Date.now() - hit.at < VIEW_TTL) return hit.row;
+  const before = changes;
   const row = await prisma.rewardsProgram.findUnique({ where: { shop } });
   if (programCache.size > 5000) programCache.clear();
-  programCache.set(shop, { at: Date.now(), row });
+  if (before === changes) programCache.set(shop, { at: Date.now(), row });
   return row;
 }
 
@@ -128,9 +131,10 @@ const paidCache = new Map();
 export async function rewardsPaid(shop) {
   const hit = paidCache.get(shop);
   if (hit && Date.now() - hit.at < VIEW_TTL) return hit.paid;
+  const before = changes;
   const paid = Boolean((await readShopPlan(shop)).rewards);
   if (paidCache.size > 5000) paidCache.clear();
-  paidCache.set(shop, { at: Date.now(), paid });
+  if (before === changes) paidCache.set(shop, { at: Date.now(), paid });
   return paid;
 }
 
@@ -470,8 +474,22 @@ export async function onBid(shop, customer, now = new Date()) {
 // The rewards button can show on every page of a store, so answers are kept in memory (one server) and only
 // re-read when points or settings actually change. Shoppers browsing must not keep the database awake.
 const viewCache = new Map(); // key -> { at, value }
-const VIEW_TTL = 10 * 60_000;
+// Every change to points, settings, plan or waiting Club points goes through this server and calls forgetViews, so an answer
+// is good for hours. (It used to be re-read every 10 minutes, which woke the database day and night for nothing.)
+const VIEW_TTL = 6 * 60 * 60_000;
+const SHORT_TTL = 10 * 60_000;
+/** How long a shopper's answer may be reused: shorter when something in it depends on the clock or could not be read. */
+export function viewGoodUntil(value, at = Date.now(), shaky = false) {
+  if (shaky || value?.held > 0) return at + SHORT_TTL; // points held by an auction are let go when it ends
+  let until = at + VIEW_TTL;
+  for (const edge of [value?.event?.start, value?.event?.end]) {
+    const t = edge ? new Date(edge).getTime() : 0;
+    if (t > at && t < until) until = t; // a double-points event starts and stops on time
+  }
+  return until;
+}
 export function forgetViews(shop, customerId) {
+  changes += 1;
   if (!customerId) programCache.delete(shop);
   const pre = shop + "|";
   for (const k of viewCache.keys()) {
@@ -484,35 +502,37 @@ export async function memberView(shop, customerId) {
   const key = `${shop}|${customerId ? gid(customerId) : "-"}`;
   const hit = viewCache.get(key);
   // (a remembered buying streak is only good until midnight)
-  if (hit && Date.now() - hit.at < VIEW_TTL && (!hit.value.buy || hit.value.buy.asOf === storeDay())) return hit.value;
-  const value = await readMemberView(shop, customerId);
+  if (hit && Date.now() < hit.until && (!hit.value.buy || hit.value.buy.asOf === storeDay())) return hit.value;
+  const trouble = { any: false };
+  const before = changes;
+  const value = await readMemberView(shop, customerId, trouble);
   if (viewCache.size > 5000) viewCache.clear();
-  viewCache.set(key, { at: Date.now(), value });
+  if (before === changes) viewCache.set(key, { until: viewGoodUntil(value, Date.now(), trouble.any), value });
   return value;
 }
 
-async function readMemberView(shop, customerId) {
+async function readMemberView(shop, customerId, trouble = {}) {
   const program = await getProgram(shop);
   if (!program.enabled || !(await rewardsPaid(shop))) return { enabled: false };
   expireInactive(shop, program).catch((e) => console.error("[REWARDS] expiry", e?.message || e)); // at most once a day
   let member = null;
   if (customerId) {
     const customer = { id: customerId };
-    await welcome(shop, customer, program).catch((e) => console.error("[REWARDS] welcome", e?.message || e));
-    if (await hasPending(shop).catch(() => false)) {
-      const who = member?.email ? { email: member.email } : await customerEmail(shop, customerId).catch(() => null);
-      if (who?.email) await claimPending(shop, { id: customerId, email: who.email, name: who.name }).catch((e) => console.error("[REWARDS] club claim", e?.message || e));
+    await welcome(shop, customer, program).catch((e) => { trouble.any = true; console.error("[REWARDS] welcome", e?.message || e); });
+    if (await hasPending(shop).catch(() => { trouble.any = true; return false; })) {
+      const who = member?.email ? { email: member.email } : await customerEmail(shop, customerId).catch(() => { trouble.any = true; return null; });
+      if (who?.email) await claimPending(shop, { id: customerId, email: who.email, name: who.name }).catch((e) => { trouble.any = true; console.error("[REWARDS] club claim", e?.message || e); });
     }
     member = await prisma.rewardsMember.findUnique({ where: { shop_customerId: { shop, customerId: gid(customerId) } } });
     if (member) {
-      const paid = await birthdayBonus(shop, customer, member, program).catch(() => ({ applied: false }));
+      const paid = await birthdayBonus(shop, customer, member, program).catch(() => { trouble.any = true; return { applied: false }; });
       if (paid.applied) member = paid.member;
       member.referralCode = await referralCodeFor(shop, member).catch(() => member.referralCode);
     }
   }
   const points = member?.points || 0;
   const scale = moneyScale(await currencyOf(shop));
-  const held = member ? await pointsHeld(shop, customerId).catch(() => 0) : 0;
+  const held = member ? await pointsHeld(shop, customerId).catch(() => { trouble.any = true; return 0; }) : 0;
   const t = tierFor(progressOf(member, program), program.tiers);
   const history = member
     ? await prisma.rewardsLedger.findMany({ where: { shop, customerId: member.customerId, NOT: { delta: 0 } }, orderBy: { createdAt: "desc" }, take: 10 })
@@ -557,9 +577,9 @@ async function readMemberView(shop, customerId) {
     pointsPerCredit: program.pointsPerCredit,
     look: program.look,
     // Buy 5 days in a row, get $5 (the owner's store only)
-    buy: await import("./buy-streak.server.js").then((m) => m.buyStreakView(shop, customerId)).catch((e) => { console.error("[BUY STREAK] view", e?.message || e); return null; }),
+    buy: await import("./buy-streak.server.js").then((m) => m.buyStreakView(shop, customerId)).catch((e) => { trouble.any = true; console.error("[BUY STREAK] view", e?.message || e); return null; }),
     // A first-order prize wheel spin this shopper hasn't used yet (the owner's store only)
-    spin: customerId ? await import("./wheel.server.js").then((m) => m.waitingSpin(shop, customerId)).catch(() => null) : null,
+    spin: customerId ? await import("./wheel.server.js").then((m) => m.waitingSpin(shop, customerId)).catch(() => { trouble.any = true; return null; }) : null,
     history: history.map((h) => ({ delta: h.delta, kind: h.kind, note: h.note, at: h.createdAt })),
   };
 }
@@ -768,6 +788,7 @@ export async function onClubOrder(shop, { orderId, email, name, amount, action }
     if (!customer) {
       await prisma.rewardsPending.create({ data: { shop, email, name: name || null, kind: "club", refId, amount, note: `Hellfire Club order #${orderId}` } }).catch((e) => { if (!isDuplicate(e)) throw e; });
       pendingCount.delete(shop);
+      forgetViews(shop); // the shopper's next look at their rewards picks these points up
       return { ok: true, waiting: true };
     }
     const delta = await clubPoints(shop, customer.id, amount, program);
